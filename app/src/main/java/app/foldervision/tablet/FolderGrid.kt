@@ -1,0 +1,272 @@
+package app.foldervision.tablet
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import java.io.File
+
+@Composable
+fun FolderGrid(model: BrowserViewModel, gridState: LazyGridState) {
+    val contents = model.contents
+    Column(Modifier.fillMaxSize()) {
+        if (model.selection == null) FolderBar(model) else SelectionBar(model)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (contents == null) return@Column
+        if (contents.folders.isEmpty() && contents.media.isEmpty()) {
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                Text(stringResource(R.string.empty_folder), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            return@Column
+        }
+        if (model.listView) {
+            DetailList(model, contents, Modifier.weight(1f))
+            return@Column
+        }
+        // Na het bladeren door foto's staat de laatst bekeken foto weer in beeld.
+        LaunchedEffect(contents) {
+            val index = contents.media.indexOfFirst { it.path == model.lastViewed }
+            if (index < 0) return@LaunchedEffect
+            val position = contents.folders.size + index
+            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == position }) gridState.scrollToItem(position)
+        }
+        LazyVerticalGrid(
+            GridCells.Adaptive(model.thumbnailSize.dp),
+            Modifier.fillMaxSize().testTag("grid"),
+            gridState,
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            items(contents.folders, key = { it.path }, contentType = { "folder" }) { folder ->
+                Tile(folder.name, onClick = { model.select(folder.path) }) {
+                    Icon(
+                        painterResource(R.drawable.ic_folder), null,
+                        Modifier.fillMaxSize(0.6f), tint = Color(0xFF5AAEE3),
+                    )
+                }
+            }
+            items(contents.media, key = { it.path }, contentType = { "media" }) { item ->
+                Tile(
+                    item.name,
+                    highlighted = item.path == model.lastViewed,
+                    checked = model.selection?.contains(item.path),
+                    onLongClick = { model.startSelection(item.path) },
+                    onClick = { model.tap(item.path) },
+                ) {
+                    AsyncImage(File(item.path), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    if (item.isVideo) PlayBadge()
+                    CheckMark(model.selection?.contains(item.path), Modifier.align(Alignment.TopStart).padding(8.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tile(
+    name: String,
+    highlighted: Boolean = false,
+    checked: Boolean? = null,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (checked == true) colors.secondaryContainer else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .semantics { if (checked != null) selected = checked },
+    ) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(1.4f).clip(RoundedCornerShape(6.dp)).background(colors.surfaceContainerLow),
+            Alignment.Center,
+        ) { content() }
+        Text(
+            name,
+            Modifier.fillMaxWidth().padding(6.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (highlighted) colors.primary else colors.onSurfaceVariant,
+            fontWeight = if (highlighted) FontWeight.SemiBold else null,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.MiddleEllipsis,
+        )
+    }
+}
+
+/** Het vinkje bij selecteren; null als je niet aan het selecteren bent. */
+@Composable
+fun CheckMark(checked: Boolean?, modifier: Modifier = Modifier) {
+    if (checked == null) return
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier.size(26.dp)
+            .background(if (checked) colors.primary else colors.surface.copy(alpha = 0.7f), CircleShape)
+            .border(1.5.dp, if (checked) colors.primary else colors.onSurfaceVariant, CircleShape),
+        Alignment.Center,
+    ) {
+        if (checked) Icon(painterResource(R.drawable.ic_check), null, Modifier.size(18.dp), tint = colors.onPrimary)
+    }
+}
+
+@Composable
+fun PlayBadge() = Icon(
+    painterResource(R.drawable.ic_play),
+    stringResource(R.string.video),
+    Modifier.size(48.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape).padding(8.dp),
+    tint = Color.White,
+)
+
+@Composable
+private fun FolderBar(model: BrowserViewModel) {
+    val path = model.selected
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ToolButton(R.drawable.ic_sidebar, R.string.sidebar_toggle, onClick = model::toggleSidebar)
+        ToolButton(R.drawable.ic_chevron_left, R.string.back, model.canGoBack, onClick = model::goBack)
+        ToolButton(R.drawable.ic_chevron_right, R.string.forward, model.canGoForward, onClick = model::goForward)
+        if (path != null) {
+            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                Breadcrumbs(model, path)
+                Counts(model.contents)
+            }
+            FavoriteButton(model, path)
+        }
+        ToolButton(
+            R.drawable.ic_select, R.string.select, model.contents?.media?.isNotEmpty() == true,
+        ) { model.startSelection() }
+        ToolButton(
+            if (model.listView) R.drawable.ic_grid else R.drawable.ic_list,
+            if (model.listView) R.string.show_grid else R.string.show_list,
+            onClick = model::toggleListView,
+        )
+        if (!model.listView) {
+            ToolButton(
+                R.drawable.ic_remove, R.string.smaller, model.thumbnailSize > thumbnailSizes.first(),
+            ) { model.resizeThumbnails(-1) }
+            ToolButton(
+                R.drawable.ic_add, R.string.bigger, model.thumbnailSize < thumbnailSizes.last(),
+            ) { model.resizeThumbnails(1) }
+        }
+    }
+}
+
+@Composable
+private fun SelectionBar(model: BrowserViewModel) {
+    val count = model.selection?.size ?: 0
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).background(MaterialTheme.colorScheme.secondaryContainer).padding(end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ToolButton(R.drawable.ic_close, R.string.selection_stop, onClick = model::stopSelection)
+        Text(
+            pluralStringResource(R.plurals.selected, count, count),
+            Modifier.weight(1f).padding(horizontal = 8.dp),
+            fontWeight = FontWeight.SemiBold,
+        )
+        TextButton(model::toggleSelectAll) {
+            Text(stringResource(if (count == model.contents?.media?.size) R.string.select_none else R.string.select_all))
+        }
+        Button(model::startRename, enabled = count > 0 && !model.busy) { Text(stringResource(R.string.rename)) }
+    }
+}
+
+@Composable
+private fun FavoriteButton(model: BrowserViewModel, path: String) {
+    val favorite = model.isFavorite(path)
+    ToolButton(
+        if (favorite) R.drawable.ic_star else R.drawable.ic_star_border,
+        if (favorite) R.string.favorite_remove else R.string.favorite_add,
+        tint = if (favorite) starYellow else null,
+    ) { model.toggleFavorite(path) }
+}
+
+@Composable
+private fun Breadcrumbs(model: BrowserViewModel, path: String) {
+    val scroll = rememberScrollState()
+    // Bij een lang pad blijft het einde zichtbaar: de map waar je nu bent.
+    LaunchedEffect(path, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    Row(Modifier.horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
+        val crumbs = model.breadcrumbs(path)
+        crumbs.forEachIndexed { index, crumb ->
+            if (index > 0) {
+                Icon(
+                    painterResource(R.drawable.ic_chevron_right), null,
+                    Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                model.displayName(crumb),
+                Modifier.clip(RoundedCornerShape(4.dp)).clickable { model.select(crumb) }.padding(4.dp),
+                fontWeight = if (index == crumbs.lastIndex) FontWeight.SemiBold else null,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Counts(contents: FolderContents?) {
+    val videos = contents?.media?.count { it.isVideo } ?: 0
+    val photos = (contents?.media?.size ?: 0) - videos
+    val text = listOfNotNull(
+        if (photos > 0) pluralStringResource(R.plurals.photos, photos, photos) else null,
+        if (videos > 0) pluralStringResource(R.plurals.videos, videos, videos) else null,
+    ).joinToString(", ")
+    if (text.isEmpty()) return
+    Text(
+        text,
+        Modifier.padding(horizontal = 4.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}

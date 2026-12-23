@@ -1,0 +1,77 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: ./gradlew --console=plain :app:testDebugUnitTest
+
+  release:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      # De vingerafdruk van onze sleutel. Een APK met een andere sleutel installeert niet over de vorige.
+      CERTIFICATE: ffbd905a8ec634443aa2923b38d39ea4b77b6bf101133bc5de2d7df455560f17
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Unpack the signing key
+        id: key
+        env:
+          ANDROID_SIGNING: ${{ secrets.ANDROID_SIGNING }}
+        run: |
+          if [ -z "$ANDROID_SIGNING" ]; then
+            echo "::warning::Het geheim ANDROID_SIGNING ontbreekt, dus er is geen APK gemaakt."
+            exit 0
+          fi
+          mkdir -m 700 "$RUNNER_TEMP/key"
+          printf '%s' "$ANDROID_SIGNING" | base64 -di | tar -xz -C "$RUNNER_TEMP/key"
+          password=$(sed -n 's/^password=//p' "$RUNNER_TEMP/key/signing.properties")
+          echo "::add-mask::$password"
+          { echo "storeFile=$RUNNER_TEMP/key/foldervision.jks"; grep -v '^storeFile=' "$RUNNER_TEMP/key/signing.properties"; } > signing.properties
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.key.outputs.ready
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Build the APK
+        if: steps.key.outputs.ready
+        run: ./gradlew --console=plain :app:assembleRelease -PbuildNumber=${{ github.run_number }}
+      - name: Check the signature and publish
+        if: steps.key.outputs.ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$signer" verify --print-certs "$apk" | grep -q "$CERTIFICATE"
+          version=$(grep -oE '"versionName": *"[^"]+"' app/build/outputs/apk/release/output-metadata.json | cut -d'"' -f4)
+          mv "$apk" "FolderVision-$version.apk"
+          gh release create "v$version" "FolderVision-$version.apk" --target "$GITHUB_SHA" \
+            --title "FolderVision $version" --notes "Automatische build van $GITHUB_SHA."
+      - name: Remove the signing key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/key" signing.properties

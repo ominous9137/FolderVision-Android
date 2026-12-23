@@ -1,0 +1,170 @@
+package app.foldervision.tablet
+
+import androidx.annotation.OptIn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
+import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
+import java.io.File
+import androidx.media3.common.MediaItem as PlayerItem
+
+/** Toont een foto of video in het rechterdeel. Vegen gaat naar de vorige of volgende. */
+@Composable
+fun Viewer(model: BrowserViewModel, media: List<MediaItem>, startIndex: Int) {
+    val pager = rememberPagerState(startIndex) { media.size }
+    val scope = rememberCoroutineScope()
+    val current = media[pager.settledPage.coerceIn(media.indices)]
+
+    LaunchedEffect(current.path) { model.openFile(current.path) }
+
+    Column(Modifier.fillMaxSize()) {
+        if (!model.fullscreen) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ToolButton(R.drawable.ic_sidebar, R.string.sidebar_toggle, onClick = model::toggleSidebar)
+                val page = pager.currentPage.coerceIn(media.indices)
+                Row(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                    Text(
+                        media[page].name,
+                        Modifier.weight(1f, fill = false),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.MiddleEllipsis,
+                    )
+                    Text(
+                        stringResource(R.string.position, page + 1, media.size),
+                        Modifier.padding(start = 8.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                ToolButton(R.drawable.ic_chevron_left, R.string.previous, page > 0) {
+                    scope.launch { pager.animateScrollToPage(page - 1) }
+                }
+                ToolButton(R.drawable.ic_chevron_right, R.string.next, page < media.lastIndex) {
+                    scope.launch { pager.animateScrollToPage(page + 1) }
+                }
+                ToolButton(R.drawable.ic_fullscreen, R.string.fullscreen, onClick = model::toggleFullscreen)
+                ToolButton(R.drawable.ic_close, R.string.close, onClick = model::closeFile)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            HorizontalPager(
+                pager,
+                Modifier.fillMaxSize().testTag("viewer"),
+                key = { media[it].path },
+            ) { page ->
+                val item = media[page]
+                when {
+                    !item.isVideo -> Photo(item)
+                    page == pager.settledPage -> Video(item)
+                    else -> VideoPreview(item)
+                }
+            }
+            if (model.fullscreen) {
+                Box(
+                    Modifier.align(Alignment.TopEnd).padding(16.dp)
+                        .background(Color.Black.copy(alpha = 0.45f), CircleShape),
+                ) {
+                    ToolButton(
+                        R.drawable.ic_fullscreen_exit, R.string.fullscreen_exit,
+                        tint = Color.White, onClick = model::toggleFullscreen,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Knijpen of dubbeltikken om in te zoomen. */
+@Composable
+private fun Photo(item: MediaItem) =
+    ZoomableAsyncImage(File(item.path), item.name, Modifier.fillMaxSize())
+
+@Composable
+private fun VideoPreview(item: MediaItem) = Box(Modifier.fillMaxSize(), Alignment.Center) {
+    AsyncImage(File(item.path), item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+    PlayBadge()
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun Video(item: MediaItem) {
+    val context = LocalContext.current
+    var failed by remember { mutableStateOf(false) }
+    val player = remember {
+        ExoPlayer.Builder(context).setHandleAudioBecomingNoisy(true).build().apply {
+            setMediaItem(PlayerItem.fromUri(android.net.Uri.fromFile(File(item.path))))
+            playWhenReady = true
+            prepare()
+        }
+    }
+    DisposableEffect(player) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                failed = true
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.release() }
+    }
+    LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
+
+    if (failed) {
+        Box(Modifier.fillMaxSize(), Alignment.Center) { Text(stringResource(R.string.cannot_open)) }
+    } else {
+        AndroidView(
+            factory = {
+                PlayerView(it).apply {
+                    setShowNextButton(false)
+                    setShowPreviousButton(false)
+                    keepScreenOn = true
+                    this.player = player
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            onRelease = { it.player = null },
+        )
+    }
+}

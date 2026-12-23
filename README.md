@@ -1,0 +1,23 @@
+# FolderVision voor Android-tablets
+
+Foto's en video's bekijken per map. Links blijven je favorieten en mappen staan, rechts zie je de miniaturen of de geopende foto of video.
+
+- Detaillijst met kolommen die je aan en uit kunt zetten, en sorteren per kolom.
+- Bestanden in één keer hernoemen, met onderdelen zoals in Adobe Bridge, een voorbeeld, presets en ongedaan maken.
+- Geen internettoegang, geen tracking. De app leest foto's en video's; voor elke wijziging vraagt Android eerst toestemming.
+- Android 12 of nieuwer.
+- Eigen code (Kotlin, Jetpack Compose), licentie GPL-3.0. Bibliotheken: AndroidX, Media3, Coil, Telephoto en kotlinx.serialization (Apache 2.0).
+
+## Bouwen
+
+`./gradlew :app:testDebugUnitTest :app:assembleRelease` met Java 21 en de Android SDK (platform 37.1).
+
+Voor een getekende APK staat in `signing.properties` (niet in git) `storeFile`, `password` en `alias`. Een update installeert enkel over de vorige versie als ze met dezelfde sleutel getekend is.
+
+## Automatische builds
+
+Bij elke wijziging op `main` test en bouwt GitHub Actions de app en zet de APK bij [Releases](../../releases). Daarvoor is één geheim nodig, `ANDROID_SIGNING`: een tar.gz in base64 met `foldervision.jks` en `signing.properties`. Zonder dat geheim wordt enkel getest.
+
+## Nog niet mogelijk
+
+Verplaatsen of kopiëren tijdens het hernoemen, en XMP-bestanden naast RAW-foto's mee hernoemen.
