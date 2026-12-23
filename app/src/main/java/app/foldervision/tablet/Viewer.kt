@@ -78,6 +78,7 @@ fun Viewer(model: BrowserViewModel, media: List<MediaItem>, startIndex: Int) {
                         maxLines = 1,
                     )
                 }
+                if (media[page].canRate) RatingStars(media[page].rating ?: 0) { model.rate(listOf(media[page]), it) }
                 ToolButton(R.drawable.ic_chevron_left, R.string.previous, page > 0) {
                     scope.launch { pager.animateScrollToPage(page - 1) }
                 }

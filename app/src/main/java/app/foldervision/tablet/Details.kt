@@ -27,15 +27,16 @@ data class MediaDetails(
 
 /** De volgorde hier is de volgorde op het scherm. */
 enum class DetailColumn(val title: Int, val width: Int, val numeric: Boolean = false) {
-    Name(R.string.column_name, 260),
-    Modified(R.string.column_modified, 185),
+    Name(R.string.column_name, 215),
+    Rating(R.string.column_rating, 96),
+    Modified(R.string.column_modified, 165),
     Size(R.string.column_size, 90, numeric = true),
     Duration(R.string.column_duration, 80, numeric = true),
-    Dimensions(R.string.column_dimensions, 120, numeric = true),
+    Dimensions(R.string.column_dimensions, 110, numeric = true),
     Resolution(R.string.column_resolution, 90, numeric = true),
     Ratio(R.string.column_ratio, 100, numeric = true),
-    Kind(R.string.column_kind, 90),
-    Added(R.string.column_added, 185),
+    Kind(R.string.column_kind, 70),
+    Added(R.string.column_added, 165),
     ;
 
     companion object {
@@ -46,10 +47,14 @@ enum class DetailColumn(val title: Int, val width: Int, val numeric: Boolean = f
 data class SortOrder(val column: DetailColumn = DetailColumn.Name, val descending: Boolean = false)
 
 fun sortMedia(media: List<MediaItem>, order: SortOrder): List<MediaItem> {
-    val byName = compareBy(NaturalOrder, MediaItem::name)
+    val byName = compareBy(NaturalOrder, MediaItem::folder).thenBy(NaturalOrder, MediaItem::name)
+    if (order.column == DetailColumn.Rating) {
+        val byRating = compareBy<MediaItem> { it.rating ?: 0 }
+        return media.sortedWith((if (order.descending) byRating.reversed() else byRating).then(byName))
+    }
     fun value(item: MediaItem): Comparable<*>? = item.details?.let { details ->
         when (order.column) {
-            DetailColumn.Name -> null
+            DetailColumn.Name, DetailColumn.Rating -> null
             DetailColumn.Modified -> details.modified
             DetailColumn.Added -> details.added
             DetailColumn.Size -> details.size
@@ -117,29 +122,31 @@ object DetailFormat {
     }
 }
 
-/** Geeft per bestandsnaam de gegevens van alle foto's en video's in een map. */
+/** Geeft de gegevens van alle foto's en video's in een map, per pad in kleine letters. */
 fun interface MediaIndex {
-    fun details(folder: String): Map<String, MediaDetails>
+    fun details(folder: String, subfolders: Boolean): Map<String, MediaDetails>
 }
 
 /** Leest de gegevens uit de mediabibliotheek van Android, zonder elk bestand te openen. */
 class AndroidMediaIndex(private val context: Context) : MediaIndex {
-    override fun details(folder: String): Map<String, MediaDetails> {
+    override fun details(folder: String, subfolders: Boolean): Map<String, MediaDetails> {
         val volume = context.getSystemService(StorageManager::class.java).getStorageVolume(File(folder))
         val root = volume?.directory?.path ?: return emptyMap()
         val volumeName = volume.mediaStoreVolumeName ?: return emptyMap()
         val relativePath = folder.removePrefix(root).trim('/') + "/"
+        val pattern = if (relativePath == "/") "%" else relativePath.replace(Regex("[\\\\%_]")) { "\\" + it.value } + "%"
         val columns = arrayOf(
             FileColumns._ID, FileColumns.MEDIA_TYPE, FileColumns.DISPLAY_NAME, FileColumns.SIZE,
             FileColumns.DATE_MODIFIED, FileColumns.DATE_ADDED, FileColumns.DURATION,
             FileColumns.WIDTH, FileColumns.HEIGHT, FileColumns.ORIENTATION, FileColumns.MIME_TYPE,
+            FileColumns.RELATIVE_PATH,
         )
         val result = mutableMapOf<String, MediaDetails>()
         context.contentResolver.query(
             MediaStore.Files.getContentUri(volumeName),
             columns,
-            "${FileColumns.RELATIVE_PATH} = ? COLLATE NOCASE",
-            arrayOf(relativePath),
+            if (subfolders) "${FileColumns.RELATIVE_PATH} LIKE ? ESCAPE '\\'" else "${FileColumns.RELATIVE_PATH} = ? COLLATE NOCASE",
+            arrayOf(if (subfolders) pattern else relativePath),
             null,
         )?.use { cursor ->
             while (cursor.moveToNext()) {
@@ -151,7 +158,10 @@ class AndroidMediaIndex(private val context: Context) : MediaIndex {
                 val sideways = cursor.getInt(9) % 180 != 0
                 val width = cursor.getInt(7)
                 val height = cursor.getInt(8)
-                result[cursor.getString(2) ?: continue] = MediaDetails(
+                val name = cursor.getString(2) ?: continue
+                val parent = cursor.getString(11)?.trim('/').orEmpty()
+                val path = if (parent.isEmpty()) "$root/$name" else "$root/$parent/$name"
+                result[path.lowercase()] = MediaDetails(
                     uri = collection?.let { ContentUris.withAppendedId(it, cursor.getLong(0)) },
                     size = cursor.getLong(3),
                     modified = cursor.getLong(4) * 1000,

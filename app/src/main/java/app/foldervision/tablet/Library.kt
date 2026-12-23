@@ -9,7 +9,24 @@ data class MediaItem(
     val name: String,
     val isVideo: Boolean,
     val details: MediaDetails? = null,
+    /** De submap waarin het bestand staat, als submappen mee getoond worden. */
+    val folder: String = "",
+    /** 0 tot 5 sterren, of null zolang het bestand nog niet gelezen is. */
+    val rating: Int? = null,
 )
+
+enum class MediaKind(val title: Int) {
+    All(R.string.filter_all),
+    Photos(R.string.filter_photos),
+    Videos(R.string.filter_videos),
+}
+
+data class MediaFilter(val kind: MediaKind = MediaKind.All, val minimumRating: Int = 0) {
+    val active get() = this != MediaFilter()
+
+    fun matches(item: MediaItem) = (kind == MediaKind.All || item.isVideo == (kind == MediaKind.Videos)) &&
+        (item.rating ?: 0) >= minimumRating
+}
 
 data class FolderContents(val folders: List<Folder>, val media: List<MediaItem>)
 
@@ -25,22 +42,32 @@ private val videoExtensions = setOf(
 
 /** Sorteert zoals een mens: DJI_9 komt voor DJI_10. */
 object NaturalOrder : Comparator<String> {
-    private val parts = Regex("\\d+|\\D+")
+    private fun isDigit(char: Char) = char in '0'..'9'
 
     override fun compare(a: String, b: String): Int {
-        val left = parts.findAll(a.lowercase()).map { it.value }.toList()
-        val right = parts.findAll(b.lowercase()).map { it.value }.toList()
-        for (i in 0 until minOf(left.size, right.size)) {
-            val x = left[i]
-            val y = right[i]
-            val result = if (x[0].isDigit() && y[0].isDigit()) {
-                x.toBigInteger().compareTo(y.toBigInteger())
+        var i = 0
+        var j = 0
+        while (i < a.length && j < b.length) {
+            if (isDigit(a[i]) && isDigit(b[j])) {
+                val endA = numberEnd(a, i)
+                val endB = numberEnd(b, j)
+                while (i < endA - 1 && a[i] == '0') i++
+                while (j < endB - 1 && b[j] == '0') j++
+                var result = (endA - i).compareTo(endB - j)
+                while (result == 0 && i < endA) result = a[i++].compareTo(b[j++])
+                if (result != 0) return result
             } else {
-                x.compareTo(y)
+                val result = a[i++].lowercaseChar().compareTo(b[j++].lowercaseChar())
+                if (result != 0) return result
             }
-            if (result != 0) return result
         }
-        return left.size.compareTo(right.size).takeIf { it != 0 } ?: a.compareTo(b)
+        return (a.length - i).compareTo(b.length - j).takeIf { it != 0 } ?: a.compareTo(b)
+    }
+
+    private fun numberEnd(text: String, start: Int): Int {
+        var end = start
+        while (end < text.length && isDigit(text[end])) end++
+        return end
     }
 }
 
@@ -81,14 +108,30 @@ object FolderReader {
         .map { folder(it.path) }
         .sortedWith(compareBy(NaturalOrder) { it.name })
 
-    fun media(path: String): List<MediaItem> = File(path).listFiles().orEmpty()
-        .filter { !it.name.startsWith(".") }
-        .mapNotNull { file ->
-            when (file.extension.lowercase()) {
-                in imageExtensions -> MediaItem(file.path, file.name, isVideo = false)
-                in videoExtensions -> MediaItem(file.path, file.name, isVideo = true)
-                else -> null
+    fun media(path: String): List<MediaItem> = File(path).listFiles().orEmpty().mapNotNull { mediaItem(it, "") }
+
+    /** Ook alles in de submappen. Stopt zodra [active] niet meer klopt, want dit kan even duren. */
+    fun mediaWithSubfolders(path: String, active: () -> Boolean = { true }): List<MediaItem> {
+        val result = mutableListOf<MediaItem>()
+        fun read(folder: File, relative: String) {
+            if (!active()) return
+            folder.listFiles().orEmpty().forEach { file ->
+                val item = mediaItem(file, relative)
+                if (item != null) {
+                    result += item
+                } else if (!file.name.startsWith(".") && file.isDirectory) {
+                    read(file, if (relative.isEmpty()) file.name else "$relative/${file.name}")
+                }
             }
         }
-        .sortedWith(compareBy(NaturalOrder) { it.name })
+        read(File(path), "")
+        return result
+    }
+
+    private fun mediaItem(file: File, folder: String): MediaItem? = when {
+        file.name.startsWith(".") -> null
+        file.extension.lowercase() in imageExtensions -> MediaItem(file.path, file.name, isVideo = false, folder = folder)
+        file.extension.lowercase() in videoExtensions -> MediaItem(file.path, file.name, isVideo = true, folder = folder)
+        else -> null
+    }
 }

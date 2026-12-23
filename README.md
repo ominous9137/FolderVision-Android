@@ -3,8 +3,10 @@
 Foto's en video's bekijken per map. Links blijven je favorieten en mappen staan, rechts zie je de miniaturen of de geopende foto of video.
 
 - Detaillijst met kolommen die je aan en uit kunt zetten, en sorteren per kolom.
+- Sterren van 1 tot 5 geven aan een open foto of een hele selectie. Ze staan als XMP in de foto zelf, zoals bij Adobe Bridge en FolderVision voor Mac. Dat kan bij JPG en PNG.
+- Filteren op foto's, video's en aantal sterren, en de inhoud van submappen mee tonen.
 - Bestanden in één keer hernoemen, met onderdelen zoals in Adobe Bridge, een voorbeeld, presets en ongedaan maken.
-- Geen internettoegang, geen tracking. De app leest foto's en video's; voor elke wijziging vraagt Android eerst toestemming.
+- Geen internettoegang, geen tracking. De app leest foto's en video's; voor elke wijziging vraagt Android eerst toestemming. Wil je niet telkens bevestigen, zet dan in Android bij Apps > Speciale app-toegang het beheer van media aan voor FolderVision.
 - Android 12 of nieuwer.
 - Eigen code (Kotlin, Jetpack Compose), licentie GPL-3.0. Bibliotheken: AndroidX, Media3, Coil, Telephoto en kotlinx.serialization (Apache 2.0).
 
@@ -20,4 +22,4 @@ Bij elke wijziging op `main` test en bouwt GitHub Actions de app en zet de APK b
 
 ## Nog niet mogelijk
 
-Verplaatsen of kopiëren tijdens het hernoemen, en XMP-bestanden naast RAW-foto's mee hernoemen.
+Sterren voor video's, HEIC, WebP en RAW, verplaatsen of kopiëren tijdens het hernoemen, en XMP-bestanden naast RAW-foto's mee hernoemen.

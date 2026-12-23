@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -62,13 +63,28 @@ class BrowserTest {
     private fun newModel() = BrowserViewModel(
         settings,
         volumes = { listOf(Volume(temp.root.path, "Tablet")) },
-        mediaIndex = { folder ->
-            File(folder).listFiles().orEmpty().filter { it.isFile }.associate {
-                it.name to MediaDetails(Uri.parse("content://test/${it.name}"), it.length(), 0, 0, 0, 4000, 2250, "image/jpeg")
+        mediaIndex = { folder, _ ->
+            File(folder).walk().filter { it.isFile }.associate {
+                it.path.lowercase() to MediaDetails(Uri.parse("content://test/${it.name}"), it.length(), 0, 0, 0, 4000, 2250, "image/jpeg")
             }
         },
         renamer = { _, from, to -> check(!File(to).exists() && File(from).renameTo(File(to))) },
-    ).apply { requestWrite = { mayWrite } }
+        ratings = TestRatings,
+    ).apply {
+        requestWrite = { mayWrite }
+        prepareRating = { true }
+    }
+
+    /** Bewaart echt in het bestand, zonder de mediabibliotheek van Android. */
+    private object TestRatings : RatingStore {
+        override fun read(path: String) = runCatching { RatedCopy.read(File(path)) }.getOrNull() ?: 0
+
+        override fun write(uri: Uri, path: String, rating: Int) {
+            val copy = File("$path.tmp")
+            RatedCopy.create(File(path), copy, File(path).extension, rating)
+            check(copy.renameTo(File(path)))
+        }
+    }
 
     private var mayWrite = true
 
@@ -196,6 +212,74 @@ class BrowserTest {
         compose.onAllNodes(hasText("Verhouding")).onLast().performClick()
         compose.onAllNodes(inside("16:9", "list")).assertCountEquals(0)
         assertTrue(DetailColumn.Ratio !in newModel().columns)
+    }
+
+    private fun stored(name: String) = RatedCopy.read(File(trip, name))
+
+    private fun closeMenu() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+
+    @Test
+    fun `an open photo gets stars, and the filter leaves it open until you close it`() {
+        openTrip()
+        compose.runOnUiThread { model.changeFilter(MediaFilter(minimumRating = 3)) }
+        waitUntil { model.contents?.media?.isEmpty() == true && !model.readingRatings }
+        compose.onNodeWithText("Niets in deze map past bij de filter").assertIsDisplayed()
+        compose.onNodeWithText("Filter wissen").performClick()
+
+        tap("DJI_2.JPG", "grid")
+        compose.onNodeWithContentDescription("4 sterren").performClick()
+        waitUntil { stored("DJI_2.JPG") == 4 }
+        compose.runOnUiThread { model.changeFilter(MediaFilter(minimumRating = 3)) }
+        compose.onNodeWithContentDescription("2 sterren").performClick()
+        waitUntil { stored("DJI_2.JPG") == 2 }
+        compose.onNodeWithTag("viewer").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Sluiten").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Niets in deze map past bij de filter").assertIsDisplayed()
+
+        // Zonder toestemming komt de oude waarde terug.
+        compose.onNodeWithText("Filter wissen").performClick()
+        mayWrite = false
+        tap("DJI_2.JPG", "grid")
+        compose.onNodeWithContentDescription("5 sterren").performClick()
+        waitUntil { model.contents!!.media.single { it.name == "DJI_2.JPG" }.rating == 2 }
+        assertEquals(2, stored("DJI_2.JPG"))
+    }
+
+    @Test
+    fun `a selection is rated at once, and a second tap clears it`() {
+        File(trip, "film.mp4").writeText("x")
+        openTrip()
+        compose.onNodeWithContentDescription("Selecteren").performClick()
+        compose.onNodeWithText("Alles selecteren").performClick()
+        compose.onNodeWithContentDescription("5 sterren").performClick()
+        waitUntil { listOf("DJI_1.JPG", "DJI_2.JPG", "DJI_10.JPG").all { stored(it) == 5 } }
+        compose.onNodeWithText("1 bestand kan geen sterren krijgen", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("4 geselecteerd").assertIsDisplayed()
+        compose.onNode(hasContentDescription("5 sterren") and hasAnyAncestor(hasTestTag("rating"))).performClick()
+        waitUntil { stored("DJI_10.JPG") == 0 && stored("DJI_1.JPG") == 0 }
+    }
+
+    @Test
+    fun `the filter menu shows videos, stars and subfolders`() {
+        File(trip, "film.mp4").writeText("x")
+        TestRatings.write(Uri.EMPTY, "$trip/DJI_10.JPG", 4)
+        openTrip()
+        compose.onNodeWithContentDescription("Filteren").performClick()
+        compose.onNodeWithText("Alleen video's").performClick()
+        waitUntil { model.contents!!.media.map { it.name } == listOf("film.mp4") }
+        compose.onNodeWithText("Alleen foto's").performClick()
+        waitUntil { model.contents!!.media.size == 3 }
+        compose.onNode(hasContentDescription("4 sterren") and hasAnyAncestor(hasTestTag("filter")), useUnmergedTree = true).performClick()
+        waitUntil { model.contents!!.media.map { it.name } == listOf("DJI_10.JPG") }
+        compose.onNodeWithText("Submappen mee tonen").performClick()
+        closeMenu()
+        compose.onNodeWithText("1 foto, 3 verborgen").assertIsDisplayed()
+
+        compose.runOnUiThread { model.select(temp.root.path) }
+        waitForText("DJI_10.JPG", "grid")
+        compose.onNode(inside("Foto/2026/vakantie", "grid")).assertExists()
+        compose.onNode(inside("Muziek", "grid")).assertDoesNotExist()
     }
 
     @Test

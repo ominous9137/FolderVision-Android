@@ -37,8 +37,35 @@ class LibraryTest {
         listOf("b.MP4", "a.JPG", "notitie.txt", ".c.jpg").forEach { temp.newFile("map/$it") }
         val path = temp.root.resolve("map").path
         assertEquals(listOf("sub"), FolderReader.children(path).map { it.name })
-        assertEquals(listOf("a.JPG" to false, "b.MP4" to true), FolderReader.media(path).map { it.name to it.isVideo })
+        assertEquals(listOf("a.JPG" to false, "b.MP4" to true), sortMedia(FolderReader.media(path), SortOrder()).map { it.name to it.isVideo })
         assertTrue(FolderReader.folder(path).hasChildren)
         assertFalse(FolderReader.folder("$path/sub").hasChildren)
+    }
+
+    @Test
+    fun `subfolders are read along, except hidden ones`() {
+        temp.newFolder("map", "sub", "diep")
+        temp.newFolder("map", ".verborgen")
+        listOf("b.jpg", "sub/a.jpg", "sub/diep/c.mp4", ".verborgen/d.jpg").forEach { temp.newFile("map/$it") }
+        val found = FolderReader.mediaWithSubfolders(temp.root.resolve("map").path)
+        assertEquals(listOf("" to "b.jpg", "sub" to "a.jpg", "sub/diep" to "c.mp4"), sortMedia(found, SortOrder()).map { it.folder to it.name })
+        assertTrue(FolderReader.mediaWithSubfolders(temp.root.path) { false }.isEmpty())
+    }
+
+    @Test
+    fun `natural order is consistent`() {
+        val names = listOf("a", "a1", "a01", "a-1", "A1b", "a10", "a9", "b", "1", "01", "10a", "", "a1-2", "a1-10")
+        names.forEach { a -> names.forEach { b -> assertEquals(NaturalOrder.compare(a, b), -NaturalOrder.compare(b, a)) } }
+        names.forEach { a -> names.forEach { b -> names.forEach { c ->
+            if (NaturalOrder.compare(a, b) < 0 && NaturalOrder.compare(b, c) < 0) assertTrue("$a $b $c", NaturalOrder.compare(a, c) < 0)
+        } } }
+    }
+
+    @Test
+    fun `stars sort and filter`() {
+        val media = listOf(null, 5, 2).mapIndexed { i, stars -> MediaItem("/$i.jpg", "$i.jpg", isVideo = false, rating = stars) }
+        assertEquals(listOf(5, 2, null), sortMedia(media, SortOrder(DetailColumn.Rating, descending = true)).map { it.rating })
+        assertEquals(listOf(5), media.filter(MediaFilter(minimumRating = 3)::matches).map { it.rating })
+        assertTrue(media.none(MediaFilter(MediaKind.Videos)::matches))
     }
 }

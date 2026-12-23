@@ -94,6 +94,7 @@ private fun ContentPane(model: BrowserViewModel, modifier: Modifier) {
             FolderGrid(model, gridState)
             UndoBar(model, Modifier.align(Alignment.BottomCenter))
         }
+        RatingNoticeBar(model, Modifier.align(Alignment.BottomCenter))
         FailureDialog(model)
     }
 }

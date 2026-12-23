@@ -12,14 +12,23 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 val thumbnailSizes = listOf(120, 160, 200, 260, 340, 440)
 
 /** Een opslagplaats: de tablet zelf of een SD-kaart. */
 data class Volume(val path: String, val label: String)
+
+/** Wat er na het geven van sterren te melden valt. */
+data class RatingNotice(val unsupported: Int = 0, val failed: Int = 0, val noAccess: Boolean = false)
+
+private data class RatedFile(val modified: Long, val size: Long, val rating: Int)
 
 data class RenamedFile(val uri: Uri?, val from: String, val to: String)
 
@@ -28,6 +37,7 @@ class BrowserViewModel(
     private val volumes: () -> List<Volume>,
     private val mediaIndex: MediaIndex,
     private val renamer: FileRenamer,
+    private val ratings: RatingStore,
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
@@ -38,6 +48,22 @@ class BrowserViewModel(
     private var history by mutableStateOf<List<String>>(emptyList())
     private var historyIndex by mutableIntStateOf(-1)
     private var refreshJob: Job? = null
+    private var ratingsJob: Job? = null
+    private var restoreOffered = false
+
+    /** Volgnummer van de laatste keer dat een map gelezen werd; oudere antwoorden vervallen. */
+    @Volatile
+    private var loadId = 0
+
+    /** Alles in de map, ook wat de filter verbergt. */
+    private var all by mutableStateOf<List<MediaItem>>(emptyList())
+    private val knownRatings = ConcurrentHashMap<String, RatedFile>()
+
+    /** Sterren die je net gaf, terwijl het bewaren nog bezig is. */
+    private val pendingRatings = ConcurrentHashMap<String, Int>()
+
+    /** Android stelt één vraag tegelijk, en een foto wordt nooit door twee taken gewijzigd. */
+    private val changes = Mutex()
 
     var favorites by mutableStateOf(settings.favorites)
         private set
@@ -71,6 +97,18 @@ class BrowserViewModel(
     var sortOrder by mutableStateOf(settings.sortOrder)
         private set
 
+    var filter by mutableStateOf(MediaFilter())
+        private set
+    var includeSubfolders by mutableStateOf(false)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var readingRatings by mutableStateOf(false)
+        private set
+    var ratingNotice by mutableStateOf<RatingNotice?>(null)
+        private set
+    val hiddenCount get() = all.size - (contents?.media?.size ?: 0)
+
     /** De aangevinkte bestanden, of null als je niets aan het selecteren bent. */
     var selection by mutableStateOf<Set<String>?>(null)
         private set
@@ -90,6 +128,9 @@ class BrowserViewModel(
     /** Laat Android vragen of deze bestanden gewijzigd mogen worden. */
     var requestWrite: suspend (List<Uri>) -> Boolean = { false }
 
+    /** Vraagt wat er nodig is om sterren in foto's te bewaren. */
+    var prepareRating: suspend () -> Boolean = { false }
+
     val tree by derivedStateOf {
         buildTree(rootFolder?.let(::listOf) ?: volumeFolders, children, expanded)
     }
@@ -102,6 +143,13 @@ class BrowserViewModel(
         refreshJob = viewModelScope.launch {
             val found = withContext(io) { volumes().map { FolderReader.folder(it.path, it.label) } }
             volumeFolders = found
+            // Eén keer per start; daarna pas weer als je sterren geeft.
+            if (!restoreOffered) {
+                restoreOffered = true
+                viewModelScope.launch {
+                    if (!changes.withLock { restoreInterrupted() }) ratingNotice = RatingNotice(failed = 1)
+                }
+            }
             val wantedRoot = root
             val rootExists = wantedRoot != null && withContext(io) { File(wantedRoot).isDirectory }
             // Een favoriet op een SD-kaart blijft bewaard, ook als de kaart er even niet in zit.
@@ -143,6 +191,7 @@ class BrowserViewModel(
         if (path != selected) {
             selection = null
             contents = null
+            all = emptyList()
             lastViewed = null
         }
         selected = path
@@ -155,14 +204,142 @@ class BrowserViewModel(
     }
 
     private suspend fun load(path: String) {
-        val found = withContext(io) {
-            val details = mediaIndex.details(path)
-            FolderContents(FolderReader.children(path), FolderReader.media(path).map { it.copy(details = details[it.name]) })
+        val id = ++loadId
+        val deep = includeSubfolders
+        loading = true
+        val order = sortOrder
+        val (folders, media) = withContext(io) {
+            val details = mediaIndex.details(path, deep)
+            val files = if (deep) FolderReader.mediaWithSubfolders(path) { loadId == id } else FolderReader.media(path)
+            val complete = files.map { it.copy(details = details[it.path.lowercase()], rating = knownRating(it)) }
+            (if (deep) emptyList() else FolderReader.children(path)) to sortMedia(complete, order)
         }
+        if (loadId != id) return
+        loading = false
         if (selected != path) return
-        contents = found.copy(media = sortMedia(found.media, sortOrder))
-        selection = selection?.let { chosen -> found.media.map { it.path }.filter { it in chosen }.toSet() }
-        if (openFile != null && found.media.none { it.path == openFile }) closeFile()
+        all = if (sortOrder == order) media else sortMedia(media, sortOrder)
+        contents = FolderContents(folders, emptyList())
+        applyFilter()
+        if (openFile != null && all.none { it.path == openFile }) closeFile()
+        readRatings()
+    }
+
+    private fun knownRating(item: MediaItem): Int? {
+        if (item.isVideo) return 0
+        pendingRatings[item.path]?.let { return it }
+        val known = knownRatings[item.path] ?: return null
+        val file = File(item.path)
+        return known.rating.takeIf { known.modified == file.lastModified() && known.size == file.length() }
+    }
+
+    private fun readRating(path: String): Int {
+        val file = File(path)
+        val rated = RatedFile(file.lastModified(), file.length(), ratings.read(path))
+        knownRatings[path] = rated
+        return pendingRatings[path] ?: rated.rating
+    }
+
+    /** De sterren staan in de foto's zelf. Ze komen er op het scherm geleidelijk bij. */
+    private fun readRatings() {
+        ratingsJob?.cancel()
+        val unread = all.filter { it.rating == null }.map { it.path }
+        readingRatings = unread.isNotEmpty()
+        if (unread.isEmpty()) return
+        ratingsJob = viewModelScope.launch {
+            val waiting = unread.iterator()
+            while (waiting.hasNext()) {
+                val found = withContext(io) {
+                    val stop = System.nanoTime() + 400_000_000
+                    buildMap {
+                        while (waiting.hasNext() && System.nanoTime() < stop) {
+                            ensureActive()
+                            waiting.next().let { put(it, readRating(it)) }
+                        }
+                    }
+                }
+                showRatings(found.mapValues { (path, rating) -> pendingRatings[path] ?: rating })
+            }
+            readingRatings = false
+        }
+    }
+
+    private fun showRatings(found: Map<String, Int>) {
+        fun update(media: List<MediaItem>) = media.map { item -> found[item.path]?.let { item.copy(rating = it) } ?: item }
+        all = update(all)
+        // Terwijl een foto open staat, verdwijnt of verspringt er niets.
+        if (openFile != null) {
+            contents = contents?.let { it.copy(media = update(it.media)) }
+        } else {
+            if (sortOrder.column == DetailColumn.Rating) all = sortMedia(all, sortOrder)
+            applyFilter()
+        }
+    }
+
+    private fun applyFilter() {
+        val current = contents ?: return
+        val visible = all.filter { filter.matches(it) || it.path == openFile }
+        contents = current.copy(media = visible)
+        selection = selection?.let { chosen -> visible.map { it.path }.filter { it in chosen }.toSet() }
+    }
+
+    fun changeFilter(value: MediaFilter) {
+        filter = value
+        applyFilter()
+    }
+
+    fun toggleSubfolders() {
+        includeSubfolders = !includeSubfolders
+        selected?.let { viewModelScope.launch { load(it) } }
+    }
+
+    /** Geeft sterren aan de open foto of de selectie; 0 wist ze. */
+    fun rate(items: List<MediaItem>, rating: Int) {
+        val files = items.filter { it.canRate && it.details?.uri != null }
+        val unsupported = items.size - files.size
+        ratingNotice = if (unsupported > 0) RatingNotice(unsupported) else null
+        if (files.isEmpty()) return
+        val wanted = files.associate { it.path to rating }
+        pendingRatings += wanted
+        showRatings(wanted)
+        viewModelScope.launch {
+            var failed = 0
+            var noAccess = false
+            changes.withLock {
+                try {
+                    if (!prepareRating()) noAccess = true
+                    else if (!restoreInterrupted()) failed = files.size
+                    else if (requestWrite(files.mapNotNull { it.details?.uri })) {
+                        failed = withContext(io) {
+                            files.count { runCatching { ratings.write(it.details!!.uri!!, it.path, rating) }.isFailure }
+                        }
+                    }
+                } finally {
+                    // Wat intussen opnieuw sterren kreeg, komt nog aan de beurt.
+                    wanted.forEach { (path, value) -> pendingRatings.remove(path, value) }
+                }
+                showRatings(withContext(io) { wanted.keys.associateWith(::readRating) })
+            }
+            if (failed > 0 || noAccess) ratingNotice = RatingNotice(unsupported, failed, noAccess)
+        }
+    }
+
+    fun rateSelection(rating: Int) = rate(selectedMedia(), rating)
+
+    fun selectedMedia(): List<MediaItem> {
+        val chosen = selection.orEmpty()
+        return contents?.media.orEmpty().filter { it.path in chosen }
+    }
+
+    fun dismissRatingNotice() {
+        ratingNotice = null
+    }
+
+    /** Stopte de app terwijl er een foto bewaard werd, dan zetten we die eerst terug. */
+    private suspend fun restoreInterrupted(): Boolean {
+        val uris = withContext(io) { ratings.interrupted() }
+        if (uris.isEmpty()) return true
+        if (!prepareRating() || !requestWrite(uris)) return false
+        return withContext(io) { uris.all { runCatching { ratings.restore(it) }.isSuccess } }
     }
 
     private fun treeRoots() = rootFolder?.let(::listOf) ?: volumeFolders
@@ -224,6 +401,8 @@ class BrowserViewModel(
     fun closeFile() {
         openFile = null
         fullscreen = false
+        if (sortOrder.column == DetailColumn.Rating) all = sortMedia(all, sortOrder)
+        applyFilter()
     }
 
     fun toggleFullscreen() {
@@ -263,7 +442,8 @@ class BrowserViewModel(
     fun sortBy(column: DetailColumn) {
         sortOrder = SortOrder(column, sortOrder.column == column && !sortOrder.descending)
         settings.sortOrder = sortOrder
-        contents = contents?.let { it.copy(media = sortMedia(it.media, sortOrder)) }
+        all = sortMedia(all, sortOrder)
+        applyFilter()
     }
 
     fun startSelection(path: String? = null) {
@@ -288,8 +468,7 @@ class BrowserViewModel(
 
     /** Opent het hernoemvenster voor de selectie, in de volgorde die op het scherm staat. */
     fun startRename() {
-        val chosen = selection.orEmpty()
-        val media = contents?.media.orEmpty().filter { it.path in chosen }
+        val media = selectedMedia()
         if (media.isEmpty() || busy) return
         renaming = RenameSession(media, settings, viewModelScope, io)
     }
@@ -334,12 +513,14 @@ class BrowserViewModel(
         busy = true
         viewModelScope.launch {
             try {
-                if (!requestWrite(files.mapNotNull { it.uri })) return@launch
-                withContext(io) {
-                    RenameEngine.execute(
-                        files.map { it.from to it.to },
-                        rename = { index, from, to -> renamer.rename(files[index].uri, from, to) },
-                    )
+                changes.withLock {
+                    if (!requestWrite(files.mapNotNull { it.uri })) return@launch
+                    withContext(io) {
+                        RenameEngine.execute(
+                            files.map { it.from to it.to },
+                            rename = { index, from, to -> renamer.rename(files[index].uri, from, to) },
+                        )
+                    }
                 }
                 onDone()
             } catch (failure: RenameFailure) {
