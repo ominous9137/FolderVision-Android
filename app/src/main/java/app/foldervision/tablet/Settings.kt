@@ -38,8 +38,18 @@ class Settings(context: Context) {
     var columns: Set<DetailColumn>
         get() = prefs.getStringSet("columns", null)
             ?.let { names -> DetailColumn.entries.filter { it.name in names }.toSet() + DetailColumn.Name }
+            // Wie de kolommen koos voor er sterren waren, krijgt die kolom er gewoon bij.
+            ?.let { if (prefs.getBoolean("ratingColumnKnown", false)) it else it + DetailColumn.Rating }
             ?: DetailColumn.defaultVisible
-        set(value) = prefs.edit { putStringSet("columns", value.map { it.name }.toSet()) }
+        set(value) = prefs.edit {
+            putStringSet("columns", value.map { it.name }.toSet())
+            putBoolean("ratingColumnKnown", true)
+        }
+
+    /** De vraag om zonder bevestiging sterren te geven, stellen we één keer. */
+    var manageMediaAsked: Boolean
+        get() = prefs.getBoolean("manageMediaAsked", false)
+        set(value) = prefs.edit { putBoolean("manageMediaAsked", value) }
 
     var sortOrder: SortOrder
         get() = SortOrder(

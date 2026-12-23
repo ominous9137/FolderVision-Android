@@ -117,4 +117,24 @@
     <plurals name="names_blocked"><item quantity="one">%d naam kan niet gebruikt worden</item><item quantity="other">%d namen kunnen niet gebruikt worden</item></plurals>
     <plurals name="renamed"><item quantity="one">%d bestand hernoemd</item><item quantity="other">%d bestanden hernoemd</item></plurals>
     <string name="extension">Extensie</string>
+    <string name="column_rating">Sterren</string>
+    <string name="filter">Filteren</string>
+    <string name="filter_active">Filteren (staat aan)</string>
+    <string name="filter_all">Foto\'s en video\'s</string>
+    <string name="filter_photos">Alleen foto\'s</string>
+    <string name="filter_videos">Alleen video\'s</string>
+    <string name="filter_any_rating">Alle sterren</string>
+    <string name="filter_and_up">en hoger</string>
+    <string name="filter_clear">Filter wissen</string>
+    <string name="filter_hidden">%d verborgen</string>
+    <string name="empty_filter">Niets in deze map past bij de filter</string>
+    <string name="include_subfolders">Submappen mee tonen</string>
+    <string name="reading_ratings">Sterren lezen…</string>
+    <string name="rating_no_access">Sterren geven lukt pas als FolderVision de locatie in je foto\'s mag lezen. Anders zou Android die uit de foto wissen.</string>
+    <string name="manage_media_title">Sterren geven zonder telkens te bevestigen?</string>
+    <string name="manage_media_text">FolderVision bewaart sterren in de foto zelf. Android vraagt daarvoor elke keer je toestemming. Wil je dat niet, geef FolderVision dan in de instellingen toestemming om media te beheren. Dat geldt dan ook voor hernoemen.</string>
+    <string name="manage_media_no">Telkens vragen</string>
+    <plurals name="stars"><item quantity="one">%d ster</item><item quantity="other">%d sterren</item></plurals>
+    <plurals name="rating_unsupported"><item quantity="one">%d bestand kan geen sterren krijgen. Dat lukt enkel bij JPG en PNG.</item><item quantity="other">%d bestanden kunnen geen sterren krijgen. Dat lukt enkel bij JPG en PNG.</item></plurals>
+    <plurals name="rating_failed"><item quantity="one">Bij %d foto zijn de sterren niet bewaard.</item><item quantity="other">Bij %d foto\'s zijn de sterren niet bewaard.</item></plurals>
 </resources>

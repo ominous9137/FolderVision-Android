@@ -104,7 +104,12 @@ fun DetailList(model: BrowserViewModel, contents: FolderContents, modifier: Modi
                             Thumbnail(item, checked)
                             columns.forEach { column ->
                                 if (column == DetailColumn.Name) {
-                                    Cell(item.name, nameWidth, main = true, highlighted = item.path == model.lastViewed)
+                                    Column(Modifier.width(nameWidth)) {
+                                        Cell(item.name, nameWidth, main = true, highlighted = item.path == model.lastViewed)
+                                        if (item.folder.isNotEmpty()) SubfolderName(item.folder, Modifier.padding(horizontal = 8.dp))
+                                    }
+                                } else if (column == DetailColumn.Rating) {
+                                    Box(Modifier.width(column.width.dp).padding(horizontal = 8.dp)) { SmallStars(item.rating ?: 0) }
                                 } else {
                                     Cell(cellText(item, column), column.width.dp, numeric = column.numeric)
                                 }
@@ -234,7 +239,7 @@ private fun cellText(item: MediaItem, column: DetailColumn): String {
     fun date(time: Long) =
         if (time <= 0) "" else DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(time))
     return when (column) {
-        DetailColumn.Name -> item.name
+        DetailColumn.Name, DetailColumn.Rating -> ""
         DetailColumn.Modified -> date(details.modified)
         DetailColumn.Added -> date(details.added)
         DetailColumn.Size -> android.text.format.Formatter.formatShortFileSize(LocalContext.current, details.size)

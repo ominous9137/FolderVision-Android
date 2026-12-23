@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,11 +57,10 @@ fun FolderGrid(model: BrowserViewModel, gridState: LazyGridState) {
     Column(Modifier.fillMaxSize()) {
         if (model.selection == null) FolderBar(model) else SelectionBar(model)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (model.loading && model.includeSubfolders) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (contents == null) return@Column
         if (contents.folders.isEmpty() && contents.media.isEmpty()) {
-            Box(Modifier.fillMaxSize(), Alignment.Center) {
-                Text(stringResource(R.string.empty_folder), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Empty(model)
             return@Column
         }
         if (model.listView) {
@@ -93,6 +93,7 @@ fun FolderGrid(model: BrowserViewModel, gridState: LazyGridState) {
             items(contents.media, key = { it.path }, contentType = { "media" }) { item ->
                 Tile(
                     item.name,
+                    folder = item.folder,
                     highlighted = item.path == model.lastViewed,
                     checked = model.selection?.contains(item.path),
                     onLongClick = { model.startSelection(item.path) },
@@ -101,6 +102,7 @@ fun FolderGrid(model: BrowserViewModel, gridState: LazyGridState) {
                     AsyncImage(File(item.path), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                     if (item.isVideo) PlayBadge()
                     CheckMark(model.selection?.contains(item.path), Modifier.align(Alignment.TopStart).padding(8.dp))
+                    RatingBadge(item.rating ?: 0, Modifier.align(Alignment.BottomStart).padding(6.dp))
                 }
             }
         }
@@ -110,6 +112,7 @@ fun FolderGrid(model: BrowserViewModel, gridState: LazyGridState) {
 @Composable
 private fun Tile(
     name: String,
+    folder: String = "",
     highlighted: Boolean = false,
     checked: Boolean? = null,
     onLongClick: (() -> Unit)? = null,
@@ -138,7 +141,37 @@ private fun Tile(
             maxLines = 1,
             overflow = TextOverflow.MiddleEllipsis,
         )
+        if (folder.isNotEmpty()) SubfolderName(folder, Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 6.dp), TextAlign.Center)
     }
+}
+
+/** Waar een bestand staat, als submappen mee getoond worden. */
+@Composable
+fun SubfolderName(folder: String, modifier: Modifier, align: TextAlign = TextAlign.Start) = Text(
+    folder,
+    modifier,
+    style = MaterialTheme.typography.labelSmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    fontWeight = FontWeight.Normal,
+    textAlign = align,
+    maxLines = 1,
+    overflow = TextOverflow.StartEllipsis,
+)
+
+@Composable
+private fun Empty(model: BrowserViewModel) = Column(
+    Modifier.fillMaxSize(),
+    Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+    Alignment.CenterHorizontally,
+) {
+    val hidden = model.hiddenCount > 0
+    val text = when {
+        hidden && model.filter.minimumRating > 0 && model.readingRatings -> R.string.reading_ratings
+        hidden -> R.string.empty_filter
+        else -> R.string.empty_folder
+    }
+    Text(stringResource(text), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (hidden) TextButton({ model.changeFilter(MediaFilter()) }) { Text(stringResource(R.string.filter_clear)) }
 }
 
 /** Het vinkje bij selecteren; null als je niet aan het selecteren bent. */
@@ -177,9 +210,10 @@ private fun FolderBar(model: BrowserViewModel) {
         if (path != null) {
             Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
                 Breadcrumbs(model, path)
-                Counts(model.contents)
+                Counts(model)
             }
             FavoriteButton(model, path)
+            FilterButton(model)
         }
         ToolButton(
             R.drawable.ic_select, R.string.select, model.contents?.media?.isNotEmpty() == true,
@@ -213,6 +247,11 @@ private fun SelectionBar(model: BrowserViewModel) {
             Modifier.weight(1f).padding(horizontal = 8.dp),
             fontWeight = FontWeight.SemiBold,
         )
+        val media = model.selectedMedia()
+        if (media.any { it.canRate }) {
+            // Enkel ingevuld als de hele selectie evenveel sterren heeft.
+            RatingStars(media.filter { it.canRate }.map { it.rating ?: 0 }.distinct().singleOrNull() ?: 0, model::rateSelection)
+        }
         TextButton(model::toggleSelectAll) {
             Text(stringResource(if (count == model.contents?.media?.size) R.string.select_none else R.string.select_all))
         }
@@ -255,12 +294,14 @@ private fun Breadcrumbs(model: BrowserViewModel, path: String) {
 }
 
 @Composable
-private fun Counts(contents: FolderContents?) {
+private fun Counts(model: BrowserViewModel) {
+    val contents = model.contents
     val videos = contents?.media?.count { it.isVideo } ?: 0
     val photos = (contents?.media?.size ?: 0) - videos
     val text = listOfNotNull(
         if (photos > 0) pluralStringResource(R.plurals.photos, photos, photos) else null,
         if (videos > 0) pluralStringResource(R.plurals.videos, videos, videos) else null,
+        if (model.hiddenCount > 0) stringResource(R.string.filter_hidden, model.hiddenCount) else null,
     ).joinToString(", ")
     if (text.isEmpty()) return
     Text(

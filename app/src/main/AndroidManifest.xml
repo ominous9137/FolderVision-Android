@@ -2,13 +2,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Alleen lezen, en alleen foto's en video's. -->
+    <!-- Alleen foto's en video's. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+
+    <!-- Om sterren in een foto te bewaren zonder dat de plaats eruit verdwijnt, en als je dat zelf aanzet zonder telkens te bevestigen. -->
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+    <uses-permission android:name="android.permission.MANAGE_MEDIA" />
 
     <!-- De app mag nooit online, ook niet als een bibliotheek dat vraagt. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
