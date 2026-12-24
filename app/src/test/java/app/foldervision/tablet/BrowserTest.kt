@@ -43,7 +43,8 @@ class BrowserTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private lateinit var model: BrowserViewModel
+    private lateinit var panes: PanesViewModel
+    private val model get() = panes.panes.first()
     private lateinit var settings: Settings
     private lateinit var trip: String
 
@@ -54,13 +55,13 @@ class BrowserTest {
         temp.newFolder("Muziek")
         listOf("DJI_1.JPG", "DJI_2.JPG", "DJI_10.JPG").forEach { picture(File(trip, it)) }
         settings = Settings(compose.activity)
-        model = newModel()
-        compose.setContent { FolderVisionTheme { BrowserScreen(model) } }
-        compose.runOnUiThread { model.refresh() }
+        panes = newPanes()
+        compose.setContent { FolderVisionTheme { BrowserScreen(panes) } }
+        compose.runOnUiThread { panes.refresh() }
         waitForText("Tablet", "tree")
     }
 
-    private fun newModel() = BrowserViewModel(
+    private fun newPanes() = PanesViewModel(
         settings,
         volumes = { listOf(Volume(temp.root.path, "Tablet")) },
         mediaIndex = { folder, _ ->
@@ -161,7 +162,7 @@ class BrowserTest {
         compose.onNode(inside("Muziek", "tree")).assertDoesNotExist()
         compose.onNode(inside("vakantie", "tree")).assertIsDisplayed()
 
-        val restarted = newModel()
+        val restarted = newPanes().panes.single()
         assertEquals(listOf("${temp.root.path}/Foto/2026"), restarted.favorites)
         assertEquals("${temp.root.path}/Foto/2026", restarted.root)
 
@@ -211,7 +212,7 @@ class BrowserTest {
         compose.onNodeWithContentDescription("Kolommen kiezen").performClick()
         compose.onAllNodes(hasText("Verhouding")).onLast().performClick()
         compose.onAllNodes(inside("16:9", "list")).assertCountEquals(0)
-        assertTrue(DetailColumn.Ratio !in newModel().columns)
+        assertTrue(DetailColumn.Ratio !in newPanes().panes.single().columns)
     }
 
     private fun stored(name: String) = RatedCopy.read(File(trip, name))
@@ -291,5 +292,106 @@ class BrowserTest {
         }
         compose.waitForIdle()
         assertEquals(420f, settings.sidebarWidth, 1f)
+    }
+
+    private fun pane(index: Int, matcher: SemanticsMatcher) =
+        compose.onNode(matcher and hasAnyAncestor(hasTestTag("pane$index")), useUnmergedTree = true)
+
+    private fun tapIn(index: Int, text: String, tag: String) {
+        waitUntil { runCatching { pane(index, inside(text, tag)).assertExists() }.isSuccess }
+        pane(index, inside(text, tag)).performClick()
+    }
+
+    private fun openSecond() {
+        compose.onNodeWithContentDescription("Venster splitsen").performClick()
+        waitUntil { panes.split && panes.panes[1].selected == model.selected && panes.panes[1].contents != null }
+    }
+
+    private fun systemBack() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+
+    @Test
+    fun `each half has its own root folder, and both come back after a restart`() {
+        openTrip()
+        openSecond()
+        compose.runOnUiThread {
+            panes.panes[0].useAsRoot("${temp.root.path}/Foto")
+            panes.panes[1].useAsRoot("${temp.root.path}/Muziek")
+        }
+        waitUntil { panes.panes.map { it.tree.first().folder.name } == listOf("Foto", "Muziek") }
+        pane(1, inside("Muziek", "tree")).assertIsDisplayed()
+        val left = compose.onNodeWithTag("pane0").getUnclippedBoundsInRoot()
+        val right = compose.onNodeWithTag("pane1").getUnclippedBoundsInRoot()
+        assertTrue(right.left >= left.right)
+
+        val restarted = newPanes()
+        assertEquals(listOf("Foto", "Muziek"), restarted.panes.map { File(it.root!!).name })
+
+        // Sluit je links, dan blijft rechts over, ook de volgende keer.
+        pane(0, hasContentDescription("Dit venster sluiten")).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("pane1").assertDoesNotExist()
+        assertEquals("Muziek", File(newPanes().panes.single().root!!).name)
+    }
+
+    @Test
+    fun `back works in the half you touched last, and full screen keeps the other half`() {
+        openTrip()
+        openSecond()
+        tapIn(0, "DJI_1.JPG", "grid")
+        tapIn(1, "DJI_2.JPG", "grid")
+        waitUntil { panes.panes.map { File(it.openFile.orEmpty()).name } == listOf("DJI_1.JPG", "DJI_2.JPG") }
+        pane(0, hasContentDescription("Volledig scherm")).performClick()
+        compose.waitForIdle()
+        val whole = compose.onNodeWithTag("pane0").getUnclippedBoundsInRoot()
+        assertEquals(1480f, (whole.right - whole.left).value, 1f)
+        systemBack()
+        pane(1, hasTestTag("viewer")).assertIsDisplayed()
+        systemBack()
+        waitUntil { panes.panes[0].openFile == null }
+        assertTrue(panes.panes[1].openFile != null)
+    }
+
+    @Test
+    fun `stars and new names show up in the other half`() {
+        openTrip()
+        openSecond()
+        tapIn(0, "DJI_1.JPG", "grid")
+        waitUntil { model.openFile != null }
+        pane(0, hasContentDescription("4 sterren") and hasAnyAncestor(hasTestTag("rating"))).performClick()
+        waitUntil { stored("DJI_1.JPG") == 4 }
+        waitUntil { panes.panes[1].contents!!.media.single { it.name == "DJI_1.JPG" }.rating == 4 }
+
+        settings.renameSettings = RenameSettings(
+            listOf(RenameElement(ElementKind.Text, text = "trip-"), RenameElement(ElementKind.SequenceNumber)),
+        )
+        compose.runOnUiThread {
+            // Links staat hetzelfde bestand klaar om te hernoemen; dat vervalt.
+            model.closeFile()
+            model.toggleSelectAll()
+            model.startRename()
+            panes.panes[1].toggleSelectAll()
+            panes.panes[1].startRename()
+        }
+        waitUntil { panes.panes[1].renaming?.ready == true }
+        compose.runOnUiThread { panes.panes[1].performRename() }
+        waitUntil { panes.panes.all { pane -> pane.contents!!.media.map { it.name } == listOf("trip-001.JPG", "trip-002.JPG", "trip-003.JPG") } }
+        assertNull(model.renaming)
+    }
+
+    @Test
+    @Config(qualifiers = "w924dp-h1480dp-port-xhdpi")
+    fun `upright the halves are stacked, and the bar between them moves`() {
+        openTrip()
+        openSecond()
+        val top = compose.onNodeWithTag("pane0").getUnclippedBoundsInRoot()
+        val bottom = compose.onNodeWithTag("pane1").getUnclippedBoundsInRoot()
+        assertTrue(bottom.top >= top.bottom)
+        compose.onNodeWithTag("paneDivider").performTouchInput {
+            down(center)
+            moveBy(androidx.compose.ui.geometry.Offset(0f, 148.dp.toPx()))
+            up()
+        }
+        compose.waitForIdle()
+        assertEquals(0.6f, settings.splitFraction, 0.01f)
     }
 }

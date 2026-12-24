@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -52,10 +51,10 @@ import coil3.compose.AsyncImage
 import java.io.File
 
 @Composable
-fun FolderGrid(model: BrowserViewModel, gridState: LazyGridState) {
+fun FolderGrid(panes: PanesViewModel, model: BrowserViewModel, gridState: LazyGridState) {
     val contents = model.contents
     Column(Modifier.fillMaxSize()) {
-        if (model.selection == null) FolderBar(model) else SelectionBar(model)
+        if (model.selection == null) FolderBar(panes, model) else SelectionBar(model)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         if (model.loading && model.includeSubfolders) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (contents == null) return@Column
@@ -198,65 +197,80 @@ fun PlayBadge() = Icon(
 )
 
 @Composable
-private fun FolderBar(model: BrowserViewModel) {
+private fun FolderBar(panes: PanesViewModel, model: BrowserViewModel) {
     val path = model.selected
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ToolButton(R.drawable.ic_sidebar, R.string.sidebar_toggle, onClick = model::toggleSidebar)
-        ToolButton(R.drawable.ic_chevron_left, R.string.back, model.canGoBack, onClick = model::goBack)
-        ToolButton(R.drawable.ic_chevron_right, R.string.forward, model.canGoForward, onClick = model::goForward)
-        if (path != null) {
+    ToolBar(
+        Modifier.padding(end = 8.dp),
+        start = {
+            ToolButton(R.drawable.ic_sidebar, R.string.sidebar_toggle, onClick = model::toggleSidebar)
+            ToolButton(R.drawable.ic_chevron_left, R.string.back, model.canGoBack, onClick = model::goBack)
+            ToolButton(R.drawable.ic_chevron_right, R.string.forward, model.canGoForward, onClick = model::goForward)
             Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Breadcrumbs(model, path)
-                Counts(model)
+                if (path != null) {
+                    Breadcrumbs(model, path)
+                    Counts(model)
+                }
             }
-            FavoriteButton(model, path)
-            FilterButton(model)
-        }
-        ToolButton(
-            R.drawable.ic_select, R.string.select, model.contents?.media?.isNotEmpty() == true,
-        ) { model.startSelection() }
-        ToolButton(
-            if (model.listView) R.drawable.ic_grid else R.drawable.ic_list,
-            if (model.listView) R.string.show_grid else R.string.show_list,
-            onClick = model::toggleListView,
-        )
-        if (!model.listView) {
+        },
+        tools = {
+            if (path != null) {
+                FavoriteButton(model, path)
+                FilterButton(model)
+            }
             ToolButton(
-                R.drawable.ic_remove, R.string.smaller, model.thumbnailSize > thumbnailSizes.first(),
-            ) { model.resizeThumbnails(-1) }
+                R.drawable.ic_select, R.string.select, model.contents?.media?.isNotEmpty() == true,
+            ) { model.startSelection() }
             ToolButton(
-                R.drawable.ic_add, R.string.bigger, model.thumbnailSize < thumbnailSizes.last(),
-            ) { model.resizeThumbnails(1) }
-        }
-    }
+                if (model.listView) R.drawable.ic_grid else R.drawable.ic_list,
+                if (model.listView) R.string.show_grid else R.string.show_list,
+                onClick = model::toggleListView,
+            )
+            if (!model.listView) {
+                ToolButton(
+                    R.drawable.ic_remove, R.string.smaller, model.thumbnailSize > thumbnailSizes.first(),
+                ) { model.resizeThumbnails(-1) }
+                ToolButton(
+                    R.drawable.ic_add, R.string.bigger, model.thumbnailSize < thumbnailSizes.last(),
+                ) { model.resizeThumbnails(1) }
+            }
+        },
+        corner = {
+            if (panes.split) {
+                ToolButton(R.drawable.ic_close, R.string.split_close, !model.busy) { panes.closePane(model) }
+            } else {
+                ToolButton(R.drawable.ic_split, R.string.split_open, onClick = panes::openSecond)
+            }
+        },
+    )
 }
 
 @Composable
 private fun SelectionBar(model: BrowserViewModel) {
     val count = model.selection?.size ?: 0
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).background(MaterialTheme.colorScheme.secondaryContainer).padding(end = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ToolButton(R.drawable.ic_close, R.string.selection_stop, onClick = model::stopSelection)
-        Text(
-            pluralStringResource(R.plurals.selected, count, count),
-            Modifier.weight(1f).padding(horizontal = 8.dp),
-            fontWeight = FontWeight.SemiBold,
-        )
-        val media = model.selectedMedia()
-        if (media.any { it.canRate }) {
-            // Enkel ingevuld als de hele selectie evenveel sterren heeft.
-            RatingStars(media.filter { it.canRate }.map { it.rating ?: 0 }.distinct().singleOrNull() ?: 0, model::rateSelection)
-        }
-        TextButton(model::toggleSelectAll) {
-            Text(stringResource(if (count == model.contents?.media?.size) R.string.select_none else R.string.select_all))
-        }
-        Button(model::startRename, enabled = count > 0 && !model.busy) { Text(stringResource(R.string.rename)) }
-    }
+    ToolBar(
+        Modifier.background(MaterialTheme.colorScheme.secondaryContainer).padding(end = 12.dp),
+        start = {
+            ToolButton(R.drawable.ic_close, R.string.selection_stop, onClick = model::stopSelection)
+            Text(
+                pluralStringResource(R.plurals.selected, count, count),
+                Modifier.weight(1f).padding(horizontal = 8.dp),
+                fontWeight = FontWeight.SemiBold,
+            )
+        },
+        tools = {
+            val media = model.selectedMedia()
+            if (media.any { it.canRate }) {
+                // Enkel ingevuld als de hele selectie evenveel sterren heeft.
+                RatingStars(media.filter { it.canRate }.map { it.rating ?: 0 }.distinct().singleOrNull() ?: 0, model::rateSelection)
+            }
+            TextButton(model::toggleSelectAll) {
+                Text(stringResource(if (count == model.contents?.media?.size) R.string.select_none else R.string.select_all))
+            }
+        },
+        corner = {
+            Button(model::startRename, enabled = count > 0 && !model.busy) { Text(stringResource(R.string.rename)) }
+        },
+    )
 }
 
 @Composable

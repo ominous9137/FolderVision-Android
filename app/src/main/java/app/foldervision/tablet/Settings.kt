@@ -1,13 +1,46 @@
 package app.foldervision.tablet
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.core.content.edit
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
 
 /** Bewaart je keuzes, enkel op de tablet zelf. */
-class Settings(context: Context) {
-    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+class Settings private constructor(private val prefs: SharedPreferences, private var pane: String) {
+    constructor(context: Context) : this(context.getSharedPreferences("settings", Context.MODE_PRIVATE), "")
+
+    /** De instellingen van het tweede venster. De map en de weergave zijn apart, de rest is gedeeld. */
+    fun second() = Settings(prefs, "second.")
+
+    fun copyPaneFrom(other: Settings) = prefs.edit {
+        val all = prefs.all
+        paneKeys.forEach { key ->
+            when (val value = all[other.pane + key]) {
+                is String -> putString(pane + key, value)
+                is Boolean -> putBoolean(pane + key, value)
+                is Int -> putInt(pane + key, value)
+                is Float -> putFloat(pane + key, value)
+                is Set<*> -> putStringSet(pane + key, value.filterIsInstance<String>().toSet())
+                else -> remove(pane + key)
+            }
+        }
+    }
+
+    /** Van twee vensters blijft enkel dit over. */
+    fun becomeFirst() {
+        if (pane.isEmpty()) return
+        Settings(prefs, "").copyPaneFrom(this)
+        pane = ""
+    }
+
+    var split: Boolean
+        get() = prefs.getBoolean("split", false)
+        set(value) = prefs.edit { putBoolean("split", value) }
+
+    var splitFraction: Float
+        get() = prefs.getFloat("splitFraction", 0.5f)
+        set(value) = prefs.edit { putFloat("splitFraction", value) }
 
     var favorites: List<String>
         get() = JSONArray(prefs.getString("favorites", "[]")).let { array ->
@@ -16,34 +49,38 @@ class Settings(context: Context) {
         set(value) = prefs.edit { putString("favorites", JSONArray(value).toString()) }
 
     var root: String?
-        get() = prefs.getString("root", null)
-        set(value) = prefs.edit { putString("root", value) }
+        get() = prefs.getString(pane + "root", null)
+        set(value) = prefs.edit { putString(pane + "root", value) }
 
     var selected: String?
-        get() = prefs.getString("selected", null)
-        set(value) = prefs.edit { putString("selected", value) }
+        get() = prefs.getString(pane + "selected", null)
+        set(value) = prefs.edit { putString(pane + "selected", value) }
 
     var sidebarWidth: Float
-        get() = prefs.getFloat("sidebarWidth", 320f)
-        set(value) = prefs.edit { putFloat("sidebarWidth", value) }
+        get() = prefs.getFloat(pane + "sidebarWidth", 320f)
+        set(value) = prefs.edit { putFloat(pane + "sidebarWidth", value) }
+
+    var splitSidebarWidth: Float
+        get() = prefs.getFloat(pane + "splitSidebarWidth", 240f)
+        set(value) = prefs.edit { putFloat(pane + "splitSidebarWidth", value) }
 
     var thumbnailSize: Int
-        get() = prefs.getInt("thumbnailSize", 200)
-        set(value) = prefs.edit { putInt("thumbnailSize", value) }
+        get() = prefs.getInt(pane + "thumbnailSize", 200)
+        set(value) = prefs.edit { putInt(pane + "thumbnailSize", value) }
 
     var listView: Boolean
-        get() = prefs.getBoolean("listView", false)
-        set(value) = prefs.edit { putBoolean("listView", value) }
+        get() = prefs.getBoolean(pane + "listView", false)
+        set(value) = prefs.edit { putBoolean(pane + "listView", value) }
 
     var columns: Set<DetailColumn>
-        get() = prefs.getStringSet("columns", null)
+        get() = prefs.getStringSet(pane + "columns", null)
             ?.let { names -> DetailColumn.entries.filter { it.name in names }.toSet() + DetailColumn.Name }
             // Wie de kolommen koos voor er sterren waren, krijgt die kolom er gewoon bij.
-            ?.let { if (prefs.getBoolean("ratingColumnKnown", false)) it else it + DetailColumn.Rating }
+            ?.let { if (prefs.getBoolean(pane + "ratingColumnKnown", false)) it else it + DetailColumn.Rating }
             ?: DetailColumn.defaultVisible
         set(value) = prefs.edit {
-            putStringSet("columns", value.map { it.name }.toSet())
-            putBoolean("ratingColumnKnown", true)
+            putStringSet(pane + "columns", value.map { it.name }.toSet())
+            putBoolean(pane + "ratingColumnKnown", true)
         }
 
     /** De vraag om zonder bevestiging sterren te geven, stellen we één keer. */
@@ -53,12 +90,12 @@ class Settings(context: Context) {
 
     var sortOrder: SortOrder
         get() = SortOrder(
-            DetailColumn.entries.find { it.name == prefs.getString("sortColumn", null) } ?: DetailColumn.Name,
-            prefs.getBoolean("sortDescending", false),
+            DetailColumn.entries.find { it.name == prefs.getString(pane + "sortColumn", null) } ?: DetailColumn.Name,
+            prefs.getBoolean(pane + "sortDescending", false),
         )
         set(value) = prefs.edit {
-            putString("sortColumn", value.column.name)
-            putBoolean("sortDescending", value.descending)
+            putString(pane + "sortColumn", value.column.name)
+            putBoolean(pane + "sortDescending", value.descending)
         }
 
     var renameSettings: RenameSettings
@@ -79,5 +116,11 @@ class Settings(context: Context) {
 
     private companion object {
         val json = Json { ignoreUnknownKeys = true }
+
+        /** Wat elk venster apart onthoudt. */
+        val paneKeys = listOf(
+            "root", "selected", "sidebarWidth", "splitSidebarWidth", "thumbnailSize", "listView",
+            "columns", "ratingColumnKnown", "sortColumn", "sortDescending",
+        )
     }
 }

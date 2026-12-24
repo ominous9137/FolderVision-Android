@@ -137,4 +137,6 @@
     <plurals name="stars"><item quantity="one">%d ster</item><item quantity="other">%d sterren</item></plurals>
     <plurals name="rating_unsupported"><item quantity="one">%d bestand kan geen sterren krijgen. Dat lukt enkel bij JPG en PNG.</item><item quantity="other">%d bestanden kunnen geen sterren krijgen. Dat lukt enkel bij JPG en PNG.</item></plurals>
     <plurals name="rating_failed"><item quantity="one">Bij %d foto zijn de sterren niet bewaard.</item><item quantity="other">Bij %d foto\'s zijn de sterren niet bewaard.</item></plurals>
+    <string name="split_open">Venster splitsen</string>
+    <string name="split_close">Dit venster sluiten</string>
 </resources>

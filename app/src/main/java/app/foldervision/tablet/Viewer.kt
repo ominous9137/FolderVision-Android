@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -48,7 +47,7 @@ import androidx.media3.common.MediaItem as PlayerItem
 
 /** Toont een foto of video in het rechterdeel. Vegen gaat naar de vorige of volgende. */
 @Composable
-fun Viewer(model: BrowserViewModel, media: List<MediaItem>, startIndex: Int) {
+fun Viewer(model: BrowserViewModel, media: List<MediaItem>, startIndex: Int, visible: Boolean) {
     val pager = rememberPagerState(startIndex) { media.size }
     val scope = rememberCoroutineScope()
     val current = media[pager.settledPage.coerceIn(media.indices)]
@@ -57,37 +56,41 @@ fun Viewer(model: BrowserViewModel, media: List<MediaItem>, startIndex: Int) {
 
     Column(Modifier.fillMaxSize()) {
         if (!model.fullscreen) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ToolButton(R.drawable.ic_sidebar, R.string.sidebar_toggle, onClick = model::toggleSidebar)
-                val page = pager.currentPage.coerceIn(media.indices)
-                Row(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                    Text(
-                        media[page].name,
-                        Modifier.weight(1f, fill = false),
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.MiddleEllipsis,
-                    )
-                    Text(
-                        stringResource(R.string.position, page + 1, media.size),
-                        Modifier.padding(start = 8.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
-                if (media[page].canRate) RatingStars(media[page].rating ?: 0) { model.rate(listOf(media[page]), it) }
-                ToolButton(R.drawable.ic_chevron_left, R.string.previous, page > 0) {
-                    scope.launch { pager.animateScrollToPage(page - 1) }
-                }
-                ToolButton(R.drawable.ic_chevron_right, R.string.next, page < media.lastIndex) {
-                    scope.launch { pager.animateScrollToPage(page + 1) }
-                }
-                ToolButton(R.drawable.ic_fullscreen, R.string.fullscreen, onClick = model::toggleFullscreen)
-                ToolButton(R.drawable.ic_close, R.string.close, onClick = model::closeFile)
-            }
+            val page = pager.currentPage.coerceIn(media.indices)
+            ToolBar(
+                Modifier.padding(end = 8.dp),
+                start = {
+                    ToolButton(R.drawable.ic_sidebar, R.string.sidebar_toggle, onClick = model::toggleSidebar)
+                    Row(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                        Text(
+                            media[page].name,
+                            Modifier.weight(1f, fill = false),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.MiddleEllipsis,
+                        )
+                        Text(
+                            stringResource(R.string.position, page + 1, media.size),
+                            Modifier.padding(start = 8.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                },
+                tools = {
+                    if (media[page].canRate) RatingStars(media[page].rating ?: 0) { model.rate(listOf(media[page]), it) }
+                    ToolButton(R.drawable.ic_chevron_left, R.string.previous, page > 0) {
+                        scope.launch { pager.animateScrollToPage(page - 1) }
+                    }
+                    ToolButton(R.drawable.ic_chevron_right, R.string.next, page < media.lastIndex) {
+                        scope.launch { pager.animateScrollToPage(page + 1) }
+                    }
+                },
+                corner = {
+                    ToolButton(R.drawable.ic_fullscreen, R.string.fullscreen, onClick = model::toggleFullscreen)
+                    ToolButton(R.drawable.ic_close, R.string.close, onClick = model::closeFile)
+                },
+            )
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -99,7 +102,7 @@ fun Viewer(model: BrowserViewModel, media: List<MediaItem>, startIndex: Int) {
                 val item = media[page]
                 when {
                     !item.isVideo -> Photo(item)
-                    page == pager.settledPage -> Video(item)
+                    page == pager.settledPage -> Video(item, visible)
                     else -> VideoPreview(item)
                 }
             }
@@ -131,7 +134,7 @@ private fun VideoPreview(item: MediaItem) = Box(Modifier.fillMaxSize(), Alignmen
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun Video(item: MediaItem) {
+private fun Video(item: MediaItem, visible: Boolean) {
     val context = LocalContext.current
     var failed by remember { mutableStateOf(false) }
     val player = remember {
@@ -150,6 +153,8 @@ private fun Video(item: MediaItem) {
         player.addListener(listener)
         onDispose { player.release() }
     }
+    // Achter een foto in volledig scherm speelt er niets verder.
+    LaunchedEffect(visible) { if (!visible) player.pause() }
     LifecycleStartEffect(player) { onStopOrDispose { player.pause() } }
 
     if (failed) {

@@ -55,11 +55,11 @@ private enum class Access { None, Partial, Full }
 class MainActivity : ComponentActivity() {
     private var access by mutableStateOf(Access.None)
 
-    private val viewModel: BrowserViewModel by viewModels {
+    private val viewModel: PanesViewModel by viewModels {
         viewModelFactory {
             initializer {
                 val context = applicationContext
-                BrowserViewModel(
+                PanesViewModel(
                     Settings(context),
                     volumes = { findVolumes(context) },
                     mediaIndex = AndroidMediaIndex(context),

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -61,7 +60,7 @@ import java.util.Locale
 fun RenameScreen(model: BrowserViewModel, session: RenameSession) {
     DisposableEffect(session) { onDispose { session.close() } }
     Surface(Modifier.fillMaxSize().testTag("rename")) {
-        Column(Modifier.fillMaxSize().imePadding()) {
+        Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(end = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
