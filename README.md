@@ -2,6 +2,7 @@
 
 Foto's en video's bekijken per map. Links blijven je favorieten en mappen staan, rechts zie je de miniaturen of de geopende foto of video.
 
+- Het venster splitsen: twee kanten met elk een eigen hoofdmap, map en weergave. Naast elkaar als de tablet dwars ligt, onder elkaar als hij rechtop staat.
 - Detaillijst met kolommen die je aan en uit kunt zetten, en sorteren per kolom.
 - Sterren van 1 tot 5 geven aan een open foto of een hele selectie. Ze staan als XMP in de foto zelf, zoals bij Adobe Bridge en FolderVision voor Mac. Dat kan bij JPG en PNG.
 - Filteren op foto's, video's en aantal sterren, en de inhoud van submappen mee tonen.
