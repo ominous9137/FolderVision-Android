@@ -1,24 +1,31 @@
 package app.foldervision.tablet
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,12 +38,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
 private val folderBlue = Color(0xFF5AAEE3)
@@ -70,17 +82,21 @@ private fun Favorites(model: BrowserViewModel) {
         return
     }
     // Bij veel favorieten schuift dit vak, zodat de mappenboom altijd plaats houdt.
-    LazyColumn(Modifier.heightIn(max = 260.dp).padding(bottom = 8.dp).testTag("favorites")) {
-        items(model.favorites, key = { it }) { path ->
-            FolderRow(
-                model = model,
-                path = path,
-                name = model.displayName(path),
-                highlighted = path == model.root,
-                favorite = true,
-                onClick = { model.useAsRoot(path) },
-            ) {
-                Icon(painterResource(R.drawable.ic_star), null, Modifier.size(22.dp), tint = starYellow)
+    val names = model.favorites.map(model::displayName)
+    SidewaysList(names.map { it to 30 }, Modifier.heightIn(max = 260.dp).padding(bottom = 8.dp)) { sideways ->
+        LazyColumn(sideways.modifier.testTag("favorites")) {
+            itemsIndexed(model.favorites, key = { _, it -> it }) { index, path ->
+                FolderRow(
+                    model = model,
+                    path = path,
+                    name = names[index],
+                    highlighted = path == model.root,
+                    favorite = true,
+                    onClick = { model.useAsRoot(path) },
+                    hidden = sideways.hidden,
+                ) {
+                    Icon(painterResource(R.drawable.ic_star), null, Modifier.size(22.dp), tint = starYellow)
+                }
             }
         }
     }
@@ -102,31 +118,59 @@ private fun FolderTree(model: BrowserViewModel, modifier: Modifier) {
             listState.animateScrollToItem((index - 2).coerceAtLeast(0))
         }
     }
-    LazyColumn(modifier.fillMaxWidth().testTag("tree"), listState) {
-        items(rows, key = { it.folder.path }) { row ->
-            val path = row.folder.path
-            FolderRow(
-                model = model,
-                path = path,
-                name = row.folder.name,
-                highlighted = path == model.selected,
-                favorite = false,
-                indent = row.depth * 18,
-                onClick = { model.select(path) },
-            ) {
-                if (row.folder.hasChildren) {
-                    IconButton({ model.toggleExpanded(path) }, Modifier.size(36.dp)) {
-                        Icon(
-                            painterResource(if (row.expanded) R.drawable.ic_expand_more else R.drawable.ic_chevron_right),
-                            stringResource(if (row.expanded) R.string.collapse else R.string.expand),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+    SidewaysList(rows.map { it.folder.name to it.depth * 18 + 58 }, modifier.fillMaxWidth()) { sideways ->
+        LazyColumn(sideways.modifier.fillMaxHeight().testTag("tree"), listState) {
+            items(rows, key = { it.folder.path }) { row ->
+                val path = row.folder.path
+                FolderRow(
+                    model = model,
+                    path = path,
+                    name = row.folder.name,
+                    highlighted = path == model.selected,
+                    favorite = false,
+                    indent = row.depth * 18,
+                    onClick = { model.select(path) },
+                    hidden = sideways.hidden,
+                ) {
+                    if (row.folder.hasChildren) {
+                        IconButton({ model.toggleExpanded(path) }, Modifier.size(36.dp)) {
+                            Icon(
+                                painterResource(if (row.expanded) R.drawable.ic_expand_more else R.drawable.ic_chevron_right),
+                                stringResource(if (row.expanded) R.string.collapse else R.string.expand),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(36.dp))
                     }
-                } else {
-                    Spacer(Modifier.width(36.dp))
+                    Icon(painterResource(R.drawable.ic_folder), null, Modifier.size(22.dp), tint = folderBlue)
                 }
-                Icon(painterResource(R.drawable.ic_folder), null, Modifier.size(22.dp), tint = folderBlue)
             }
+        }
+    }
+}
+
+private class Sideways(val modifier: Modifier, val hidden: () -> Int)
+
+/**
+ * Een lijst die je opzij kunt schuiven als er namen niet in passen. [names] zijn alle namen, met de ruimte
+ * in dp die ervoor staat. [Sideways.hidden] zegt hoeveel pixels er rechts nog buiten beeld vallen.
+ */
+@Composable
+private fun SidewaysList(names: List<Pair<String, Int>>, modifier: Modifier, list: @Composable (Sideways) -> Unit) {
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    val style = LocalTextStyle.current
+    val density = LocalDensity.current
+    val needed = remember(names, style, density) {
+        with(density) { names.maxOfOrNull { (name, before) -> measurer.measure(name, style, maxLines = 1).size.width.toDp() + before.dp } ?: 0.dp }
+    }
+    val scroll = rememberScrollState()
+    BoxWithConstraints(modifier) {
+        // Rond de naam: de marges van de rij, en plaats voor de knop met opties.
+        val width = maxOf(maxWidth, needed + 86.dp)
+        val extra = with(density) { (width - maxWidth).roundToPx() }
+        Box(Modifier.horizontalScroll(scroll)) {
+            list(Sideways(Modifier.width(width)) { (extra - scroll.value).coerceAtLeast(0) })
         }
     }
 }
@@ -139,6 +183,7 @@ private fun FolderRow(
     highlighted: Boolean,
     favorite: Boolean,
     onClick: () -> Unit,
+    hidden: () -> Int,
     indent: Int = 8,
     leading: @Composable () -> Unit,
 ) {
@@ -159,7 +204,12 @@ private fun FolderRow(
         ) {
             leading()
             Text(name, Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Box {
+            // De knop blijft in beeld, ook als de rij breder is dan de kolom. De naam verdwijnt eronder, tot aan de rand.
+            val cover = if (highlighted) colors.secondaryContainer else Color.Transparent
+            Box(
+                Modifier.offset { IntOffset(-hidden(), 0) }
+                    .drawBehind { drawRect(cover, size = Size(size.width + 8.dp.toPx(), size.height)) },
+            ) {
                 if (highlighted) ToolButton(R.drawable.ic_more, R.string.folder_menu) { menuOpen = true }
                 FolderMenu(model, path, favorite, menuOpen) { menuOpen = false }
             }

@@ -394,4 +394,50 @@ class BrowserTest {
         compose.waitForIdle()
         assertEquals(0.6f, settings.splitFraction, 0.01f)
     }
+
+    @Test
+    fun `the folder column of each half can be made wider and narrower`() {
+        openTrip()
+        openSecond()
+        fun drag(index: Int, by: Int) {
+            pane(index, hasTestTag("divider")).performTouchInput {
+                down(center)
+                repeat(10) { moveBy(androidx.compose.ui.geometry.Offset((by / 10).dp.toPx(), 0f)) }
+                up()
+            }
+            compose.waitForIdle()
+        }
+        drag(0, 100)
+        drag(1, 60)
+        assertEquals(listOf(340f, 300f), panes.panes.map { it.sidebarWidth })
+        drag(1, -80)
+        assertEquals(listOf(340f, 220f), panes.panes.map { it.sidebarWidth })
+        val sidebar = pane(1, hasTestTag("sidebar")).getUnclippedBoundsInRoot()
+        assertEquals(220f, (sidebar.right - sidebar.left).value, 1f)
+    }
+
+    @Test
+    fun `long folder names can be read by sliding the folders sideways`() {
+        // De testomgeving tekent heel smalle letters.
+        val name = "lange mapnaam ".repeat(17).trim()
+        val deep = temp.newFolder("Foto", "a", "b", "c", "d", "e", "f", "g", "h", name).path
+        openTrip()
+        openSecond()
+        compose.runOnUiThread { panes.panes[1].select(deep) }
+        waitUntil { runCatching { pane(1, inside(name, "tree")).assertExists() }.isSuccess }
+        val label = pane(1, inside(name, "tree"))
+        val sidebar = pane(1, hasTestTag("sidebar")).getUnclippedBoundsInRoot()
+        fun menu() = pane(1, hasContentDescription("Opties voor deze map") and hasAnyAncestor(hasTestTag("tree"))).getUnclippedBoundsInRoot()
+        val before = label.getUnclippedBoundsInRoot()
+        assertTrue(before.right > sidebar.right)
+        assertTrue(menu().right <= sidebar.right)
+        pane(1, hasTestTag("tree")).performTouchInput {
+            down(androidx.compose.ui.geometry.Offset(230.dp.toPx(), 100.dp.toPx()))
+            repeat(20) { moveBy(androidx.compose.ui.geometry.Offset(-50.dp.toPx(), 0f)) }
+            up()
+        }
+        compose.waitForIdle()
+        assertTrue(label.getUnclippedBoundsInRoot().right <= menu().left + 1.dp)
+        assertTrue(menu().right <= sidebar.right)
+    }
 }
