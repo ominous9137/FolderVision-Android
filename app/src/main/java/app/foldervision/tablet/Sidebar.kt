@@ -1,6 +1,5 @@
 package app.foldervision.tablet
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -39,6 +38,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -203,8 +204,12 @@ private fun FolderRow(
         ) {
             leading()
             Text(name, Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            // De knop blijft in beeld, ook als de rij breder is dan de kolom.
-            Box(Modifier.offset { IntOffset(-hidden(), 0) }.background(if (highlighted) colors.secondaryContainer else Color.Transparent)) {
+            // De knop blijft in beeld, ook als de rij breder is dan de kolom. De naam verdwijnt eronder, tot aan de rand.
+            val cover = if (highlighted) colors.secondaryContainer else Color.Transparent
+            Box(
+                Modifier.offset { IntOffset(-hidden(), 0) }
+                    .drawBehind { drawRect(cover, size = Size(size.width + 8.dp.toPx(), size.height)) },
+            ) {
                 if (highlighted) ToolButton(R.drawable.ic_more, R.string.folder_menu) { menuOpen = true }
                 FolderMenu(model, path, favorite, menuOpen) { menuOpen = false }
             }
