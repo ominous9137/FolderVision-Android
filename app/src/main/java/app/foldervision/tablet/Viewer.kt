@@ -38,6 +38,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
@@ -127,7 +128,7 @@ private fun Photo(item: MediaItem) =
     ZoomableAsyncImage(File(item.path), item.name, Modifier.fillMaxSize())
 
 @Composable
-private fun VideoPreview(item: MediaItem) = Box(Modifier.fillMaxSize(), Alignment.Center) {
+private fun VideoPreview(item: MediaItem) = Box(Modifier.fillMaxSize().background(Color.Black), Alignment.Center) {
     AsyncImage(File(item.path), item.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
     PlayBadge()
 }
@@ -138,7 +139,8 @@ private fun Video(item: MediaItem, visible: Boolean) {
     val context = LocalContext.current
     var failed by remember { mutableStateOf(false) }
     val player = remember {
-        ExoPlayer.Builder(context).setHandleAudioBecomingNoisy(true).build().apply {
+        val source = DefaultMediaSourceFactory(context, SeekableExtractors(File(item.path)))
+        ExoPlayer.Builder(context, source).setHandleAudioBecomingNoisy(true).build().apply {
             setMediaItem(PlayerItem.fromUri(android.net.Uri.fromFile(File(item.path))))
             playWhenReady = true
             prepare()
@@ -169,7 +171,8 @@ private fun Video(item: MediaItem, visible: Boolean) {
                     this.player = player
                 }
             },
-            modifier = Modifier.fillMaxSize(),
+            // Zwart naast de video: een lichte achtergrond schemert als een grijze balk door de bediening.
+            modifier = Modifier.fillMaxSize().background(Color.Black),
             onRelease = { it.player = null },
         )
     }
