@@ -8,6 +8,7 @@ Foto's en video's bekijken per map. Links blijven je favorieten en mappen staan,
 - Sterren van 1 tot 5 geven aan een open foto of een hele selectie. Ze staan als XMP in de foto zelf, zoals bij Adobe Bridge en FolderVision voor Mac. Dat kan bij JPG en PNG.
 - Filteren op foto's, video's en aantal sterren, en de inhoud van submappen mee tonen.
 - Bestanden in één keer hernoemen, met onderdelen zoals in Adobe Bridge, een voorbeeld, presets en ongedaan maken.
+- Video's afspelen en spoelen, ook in MP4-bestanden zonder inhoudstafel, zoals sommige camera's ze maken.
 - Geen internettoegang, geen tracking. De app leest foto's en video's; voor elke wijziging vraagt Android eerst toestemming. Wil je niet telkens bevestigen, zet dan in Android bij Apps > Speciale app-toegang het beheer van media aan voor FolderVision.
 - Android 12 of nieuwer.
 - Eigen code (Kotlin, Jetpack Compose), licentie GPL-3.0. Bibliotheken: AndroidX, Media3, Coil, Telephoto en kotlinx.serialization (Apache 2.0).
