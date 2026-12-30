@@ -6,8 +6,12 @@ import android.net.Uri
 import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -23,7 +27,16 @@ data class MediaDetails(
     val width: Int,
     val height: Int,
     val mimeType: String?,
-)
+    /** Wanneer de foto of video gemaakt is, 0 zolang we dat niet weten, of [TakenDates.NONE] als het er niet in staat. */
+    val taken: Long = 0,
+) {
+    /** Zonder opnamedatum telt de wijzigingsdatum. Null zolang het bestand nog gelezen moet worden. */
+    val date get() = when {
+        taken > 0 -> taken
+        taken == TakenDates.NONE -> modified
+        else -> null
+    }
+}
 
 /** De volgorde hier is de volgorde op het scherm. */
 enum class DetailColumn(val title: Int, val width: Int, val numeric: Boolean = false) {
@@ -122,6 +135,52 @@ object DetailFormat {
     }
 }
 
+/**
+ * Android laat de opnamedatum weg bij foto's die later gekopieerd zijn en geen tijdzone bevatten.
+ * Dan lezen we ze zelf uit het bestand, en onthouden we ze op dit toestel.
+ */
+class TakenDates(private val store: File? = null) {
+    private class Known(val modified: Long, val size: Long, val taken: Long)
+
+    private val known by lazy { ConcurrentHashMap<String, Known>().also { map -> store?.let { runCatching { load(it, map) } } } }
+    private var changed = false
+
+    fun find(path: String, details: MediaDetails): Long? =
+        known[path]?.takeIf { it.modified == details.modified && it.size == details.size }?.taken
+
+    fun read(item: MediaItem, details: MediaDetails): Long {
+        val taken = MetadataReader.read(RenameItem(item.path, 0), item.isVideo).taken
+            ?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()?.takeIf { it > 0 } ?: NONE
+        known[item.path] = Known(details.modified, details.size, taken)
+        changed = true
+        return taken
+    }
+
+    @Synchronized
+    fun save() {
+        if (!changed || store == null) return
+        changed = false
+        val fresh = File(store.path + ".new")
+        DataOutputStream(fresh.outputStream().buffered()).use { output ->
+            known.forEach { (path, value) ->
+                output.writeUTF(path)
+                output.writeLong(value.modified)
+                output.writeLong(value.size)
+                output.writeLong(value.taken)
+            }
+        }
+        fresh.renameTo(store)
+    }
+
+    private fun load(file: File, map: MutableMap<String, Known>) = DataInputStream(file.inputStream().buffered()).use { input ->
+        while (true) map[input.readUTF()] = Known(input.readLong(), input.readLong(), input.readLong())
+    }
+
+    companion object {
+        const val NONE = -1L
+    }
+}
+
 /** Geeft de gegevens van alle foto's en video's in een map, per pad in kleine letters. */
 fun interface MediaIndex {
     fun details(folder: String, subfolders: Boolean): Map<String, MediaDetails>
@@ -139,7 +198,7 @@ class AndroidMediaIndex(private val context: Context) : MediaIndex {
             FileColumns._ID, FileColumns.MEDIA_TYPE, FileColumns.DISPLAY_NAME, FileColumns.SIZE,
             FileColumns.DATE_MODIFIED, FileColumns.DATE_ADDED, FileColumns.DURATION,
             FileColumns.WIDTH, FileColumns.HEIGHT, FileColumns.ORIENTATION, FileColumns.MIME_TYPE,
-            FileColumns.RELATIVE_PATH,
+            FileColumns.RELATIVE_PATH, FileColumns.DATE_TAKEN,
         )
         val result = mutableMapOf<String, MediaDetails>()
         context.contentResolver.query(
@@ -170,6 +229,7 @@ class AndroidMediaIndex(private val context: Context) : MediaIndex {
                     width = if (sideways) height else width,
                     height = if (sideways) width else height,
                     mimeType = cursor.getString(10),
+                    taken = cursor.getLong(12),
                 )
             }
         }

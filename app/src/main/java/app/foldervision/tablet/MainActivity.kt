@@ -5,6 +5,7 @@ import android.Manifest.permission.READ_EXTERNAL_STORAGE
 import android.Manifest.permission.READ_MEDIA_IMAGES
 import android.Manifest.permission.READ_MEDIA_VIDEO
 import android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CompletableDeferred
+import java.io.File
 
 private enum class Access { None, Partial, Full }
 
@@ -65,6 +67,9 @@ class MainActivity : ComponentActivity() {
                     mediaIndex = AndroidMediaIndex(context),
                     renamer = AndroidFileRenamer(context),
                     ratings = AndroidRatingStore(context),
+                    trash = AndroidTrashIndex(context),
+                    copies = AndroidCleanCopies(context),
+                    dates = TakenDates(File(context.noBackupFilesDir, "dates")),
                 )
             }
         }
@@ -73,9 +78,36 @@ class MainActivity : ComponentActivity() {
     // Na het antwoord volgt onResume, dat de toegang opnieuw bekijkt.
     private val request = registerForActivityResult(RequestMultiplePermissions()) {}
 
-    private var writeAnswer: CompletableDeferred<Boolean>? = null
-    private val writeRequest = registerForActivityResult(StartIntentSenderForResult()) {
-        writeAnswer?.complete(it.resultCode == RESULT_OK)
+    private var answer: CompletableDeferred<Boolean>? = null
+    private val question = registerForActivityResult(StartIntentSenderForResult()) {
+        answer?.complete(it.resultCode == RESULT_OK)
+    }
+
+    /** Stelt een vraag van Android zelf, en wacht op je antwoord. */
+    private suspend fun ask(request: PendingIntent): Boolean {
+        val waiting = CompletableDeferred<Boolean>().also { answer = it }
+        question.launch(IntentSenderRequest.Builder(request.intentSender).build())
+        return waiting.await()
+    }
+
+    /** Meer dan 2000 bestanden in één vraag weigert Android. Stopt bij de eerste weigering. */
+    private suspend fun askInParts(uris: List<Uri>, request: (List<Uri>) -> PendingIntent): List<Uri> =
+        uris.chunked(2000).takeWhile { ask(request(it)) }.flatten()
+
+    private suspend fun requestTrash(uris: List<Uri>, trashed: Boolean) =
+        askInParts(uris) { MediaStore.createTrashRequest(contentResolver, it, trashed) }
+
+    private suspend fun requestDelete(uris: List<Uri>) =
+        askInParts(uris) { MediaStore.createDeleteRequest(contentResolver, it) }
+
+    private fun openShare(uris: List<Uri>, type: String): Boolean {
+        val intent = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.single())
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        }
+        intent.setType(type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return runCatching { startActivity(Intent.createChooser(intent, null)) }.isSuccess
     }
 
     private suspend fun requestWrite(uris: List<Uri>): Boolean {
@@ -83,13 +115,7 @@ class MainActivity : ComponentActivity() {
         val wanted = uris.filter {
             checkUriPermission(it, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_WRITE_URI_PERMISSION) != PERMISSION_GRANTED
         }
-        // Meer dan 2000 bestanden in één vraag weigert Android.
-        return wanted.chunked(2000).all { part ->
-            val answer = CompletableDeferred<Boolean>().also { writeAnswer = it }
-            val question = MediaStore.createWriteRequest(contentResolver, part)
-            writeRequest.launch(IntentSenderRequest.Builder(question.intentSender).build())
-            answer.await()
-        }
+        return askInParts(wanted) { MediaStore.createWriteRequest(contentResolver, it) }.size == wanted.size
     }
 
     private var locationAnswer: CompletableDeferred<Boolean>? = null
@@ -100,13 +126,18 @@ class MainActivity : ComponentActivity() {
     private var manageAnswer: CompletableDeferred<Unit>? = null
     private val manageRequest = registerForActivityResult(StartActivityForResult()) { manageAnswer?.complete(Unit) }
 
+    private fun mayReadLocation() = checkSelfPermission(ACCESS_MEDIA_LOCATION) == PERMISSION_GRANTED
+
+    private suspend fun requestLocation(): Boolean {
+        if (mayReadLocation()) return true
+        val answer = CompletableDeferred<Boolean>().also { locationAnswer = it }
+        locationRequest.launch(ACCESS_MEDIA_LOCATION)
+        return answer.await()
+    }
+
     /** Zonder toegang tot locaties zou Android de plaats uit een foto weglaten bij het bewaren. */
     private suspend fun prepareRating(): Boolean {
-        if (checkSelfPermission(ACCESS_MEDIA_LOCATION) != PERMISSION_GRANTED) {
-            val answer = CompletableDeferred<Boolean>().also { locationAnswer = it }
-            locationRequest.launch(ACCESS_MEDIA_LOCATION)
-            if (!answer.await()) return false
-        }
+        if (!requestLocation()) return false
         val settings = Settings(this)
         if (!settings.manageMediaAsked && !MediaStore.canManageMedia(this)) {
             val question = CompletableDeferred<Boolean>().also { manageQuestion = it }
@@ -127,6 +158,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         viewModel.requestWrite = ::requestWrite
         viewModel.prepareRating = ::prepareRating
+        viewModel.requestTrash = ::requestTrash
+        viewModel.requestDelete = ::requestDelete
+        viewModel.asksBeforeDelete = { !MediaStore.canManageMedia(this) }
+        viewModel.openShare = ::openShare
+        viewModel.mayReadLocation = ::mayReadLocation
+        viewModel.requestLocation = ::requestLocation
         setContent {
             FolderVisionTheme {
                 Surface(Modifier.fillMaxSize()) {
@@ -185,7 +222,7 @@ private fun findVolumes(context: Context): List<Volume> =
     context.getSystemService(StorageManager::class.java).storageVolumes
         .filter { it.state == Environment.MEDIA_MOUNTED || it.state == Environment.MEDIA_MOUNTED_READ_ONLY }
         .mapNotNull { volume ->
-            val label = if (volume.isPrimary) context.getString(R.string.tablet) else volume.getDescription(context)
+            val label = if (volume.isPrimary) context.getString(if (context.isPhone) R.string.phone else R.string.tablet) else volume.getDescription(context)
             volume.directory?.let { Volume(it.path, label) }
         }
 

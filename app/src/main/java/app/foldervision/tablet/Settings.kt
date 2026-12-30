@@ -6,12 +6,15 @@ import androidx.core.content.edit
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
 
-/** Bewaart je keuzes, enkel op de tablet zelf. */
-class Settings private constructor(private val prefs: SharedPreferences, private var pane: String) {
-    constructor(context: Context) : this(context.getSharedPreferences("settings", Context.MODE_PRIVATE), "")
+/** Een scherm dat te smal is om mappen en foto's naast elkaar te zetten. */
+val Context.isPhone get() = resources.configuration.smallestScreenWidthDp < 600
+
+/** Bewaart je keuzes, enkel op het toestel zelf. */
+class Settings private constructor(private val prefs: SharedPreferences, private val phone: Boolean, private var pane: String) {
+    constructor(context: Context) : this(context.getSharedPreferences("settings", Context.MODE_PRIVATE), context.isPhone, "")
 
     /** De instellingen van het tweede venster. De map en de weergave zijn apart, de rest is gedeeld. */
-    fun second() = Settings(prefs, "second.")
+    fun second() = Settings(prefs, phone, "second.")
 
     fun copyPaneFrom(other: Settings) = prefs.edit {
         val all = prefs.all
@@ -30,7 +33,7 @@ class Settings private constructor(private val prefs: SharedPreferences, private
     /** Van twee vensters blijft enkel dit over. */
     fun becomeFirst() {
         if (pane.isEmpty()) return
-        Settings(prefs, "").copyPaneFrom(this)
+        Settings(prefs, phone, "").copyPaneFrom(this)
         pane = ""
     }
 
@@ -65,7 +68,7 @@ class Settings private constructor(private val prefs: SharedPreferences, private
         set(value) = prefs.edit { putFloat(pane + "splitSidebarWidth", value) }
 
     var thumbnailSize: Int
-        get() = prefs.getInt(pane + "thumbnailSize", 200)
+        get() = prefs.getInt(pane + "thumbnailSize", if (phone) 120 else 200)
         set(value) = prefs.edit { putInt(pane + "thumbnailSize", value) }
 
     var listView: Boolean
@@ -87,6 +90,25 @@ class Settings private constructor(private val prefs: SharedPreferences, private
     var manageMediaAsked: Boolean
         get() = prefs.getBoolean("manageMediaAsked", false)
         set(value) = prefs.edit { putBoolean("manageMediaAsked", value) }
+
+    /** Hoelang elke foto blijft staan in de diavoorstelling, in seconden. */
+    var slideSeconds: Int
+        get() = prefs.getInt("slideSeconds", 5)
+        set(value) = prefs.edit { putInt("slideSeconds", value) }
+
+    var slideShuffle: Boolean
+        get() = prefs.getBoolean("slideShuffle", false)
+        set(value) = prefs.edit { putBoolean("slideShuffle", value) }
+
+    /** Wat je de vorige keer wiste bij het delen. De eerste keer staat de locatie aangevinkt. */
+    var shareRemoves: Set<Personal>
+        get() = prefs.getStringSet("shareRemoves", null)?.let { names -> Personal.entries.filter { it.name in names }.toSet() }
+            ?: setOf(Personal.Location)
+        set(value) = prefs.edit { putStringSet("shareRemoves", value.map { it.name }.toSet()) }
+
+    var showInfo: Boolean
+        get() = prefs.getBoolean(pane + "showInfo", false)
+        set(value) = prefs.edit { putBoolean(pane + "showInfo", value) }
 
     var sortOrder: SortOrder
         get() = SortOrder(
@@ -121,6 +143,7 @@ class Settings private constructor(private val prefs: SharedPreferences, private
         val paneKeys = listOf(
             "root", "selected", "sidebarWidth", "splitSidebarWidth", "thumbnailSize", "listView",
             "columns", "ratingColumnKnown", "sortColumn", "sortDescending",
+            "showInfo",
         )
     }
 }

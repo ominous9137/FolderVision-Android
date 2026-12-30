@@ -27,6 +27,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,6 +37,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -54,6 +59,9 @@ import kotlin.math.roundToInt
 
 private const val MIN_SIDEBAR = 200f
 private val PANE_DIVIDER = 12.dp
+
+/** Smaller dan dit staan de mappen en de foto's niet naast elkaar, zoals op een telefoon. */
+private val COMPACT_WIDTH = 520.dp
 
 /** Aan welke kanten een venster de rand van het scherm raakt. */
 private data class Edges(val start: Boolean = true, val top: Boolean = true, val end: Boolean = true, val bottom: Boolean = true) {
@@ -150,6 +158,25 @@ private fun SplitLayout(sideBySide: Boolean, fraction: Float, fullscreen: Int?, 
 @Composable
 private fun Pane(panes: PanesViewModel, model: BrowserViewModel, edges: Edges, visible: Boolean, modifier: Modifier) =
     BoxWithConstraints(modifier.fillMaxSize()) {
+        val compact = maxWidth < COMPACT_WIDTH
+        SideEffect { model.layOut(compact) }
+        // De positie in de miniaturen blijft bewaard terwijl een foto open staat, of de mappenlijst op een telefoon.
+        val gridState = key(model.selected) { rememberLazyGridState() }
+        if (compact) {
+            if (model.foldersOnly) {
+                Sidebar(
+                    model,
+                    Modifier
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .edgePadding(edges)
+                        .fillMaxSize()
+                        .testTag("sidebar"),
+                )
+            } else {
+                ContentPane(panes, model, gridState, edges, visible, sidebar = false, Modifier.fillMaxSize().testTag("content"))
+            }
+            return@BoxWithConstraints
+        }
         val maxSidebar = (maxWidth.value * 0.6f).coerceAtLeast(MIN_SIDEBAR)
         Row(Modifier.fillMaxSize()) {
             if (model.sidebarVisible && !model.fullscreen) {
@@ -168,22 +195,34 @@ private fun Pane(panes: PanesViewModel, model: BrowserViewModel, edges: Edges, v
                     onDragStopped = model::saveSidebarWidth,
                 )
             }
-            ContentPane(panes, model, edges, visible, Modifier.weight(1f).fillMaxHeight().testTag("content"))
+            ContentPane(panes, model, gridState, edges, visible, model.sidebarVisible, Modifier.weight(1f).fillMaxHeight().testTag("content"))
         }
     }
 
 @Composable
-private fun ContentPane(panes: PanesViewModel, model: BrowserViewModel, edges: Edges, visible: Boolean, modifier: Modifier) {
+private fun ContentPane(
+    panes: PanesViewModel,
+    model: BrowserViewModel,
+    gridState: LazyGridState,
+    edges: Edges,
+    visible: Boolean,
+    sidebar: Boolean,
+    modifier: Modifier,
+) {
     val media = model.contents?.media.orEmpty()
     val openIndex = media.indexOfFirst { it.path == model.openFile }
     val padded = if (model.fullscreen) modifier.background(Color.Black)
-    else modifier.edgePadding(edges.copy(start = edges.start && !model.sidebarVisible))
+    else modifier.edgePadding(edges.copy(start = edges.start && !sidebar))
 
-    // De positie in de miniaturen blijft bewaard terwijl een foto open staat.
-    val gridState = key(model.selected) { rememberLazyGridState() }
     Box(padded) {
         val renaming = model.renaming
-        if (renaming != null) {
+        val show = model.slideshow
+        val trash = model.trash
+        if (show != null) {
+            SlideshowScreen(model, show, visible)
+        } else if (trash != null) {
+            TrashScreen(model, trash)
+        } else if (renaming != null) {
             RenameScreen(model, renaming)
         } else if (openIndex >= 0) {
             key(model.selected) { Viewer(model, media, openIndex, visible) }
@@ -191,8 +230,13 @@ private fun ContentPane(panes: PanesViewModel, model: BrowserViewModel, edges: E
             FolderGrid(panes, model, gridState)
             UndoBar(model, Modifier.align(Alignment.BottomCenter))
         }
-        RatingNoticeBar(model, Modifier.align(Alignment.BottomCenter))
+        Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
+            TrashedBar(model)
+            RatingNoticeBar(model)
+            NoticeBar(model)
+        }
         FailureDialog(model)
+        ShareDialog(model)
     }
 }
 
@@ -237,8 +281,9 @@ fun ToolBar(
     start: @Composable RowScope.() -> Unit,
     tools: @Composable RowScope.() -> Unit,
     corner: @Composable RowScope.() -> Unit,
+    wideFrom: Dp = 660.dp,
 ) = BoxWithConstraints(modifier.fillMaxWidth()) {
-    val wide = maxWidth >= 660.dp
+    val wide = maxWidth >= wideFrom
     Column {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
             start()
@@ -246,7 +291,11 @@ fun ToolBar(
             corner()
         }
         if (!wide) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.End, Alignment.CenterVertically) { tools() }
+            // Op een heel smal scherm schuif je de knoppen opzij.
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).heightIn(min = 48.dp),
+                Arrangement.End, Alignment.CenterVertically,
+            ) { tools() }
         }
     }
 }

@@ -28,6 +28,9 @@ class PanesViewModel(
     val mediaIndex: MediaIndex,
     val renamer: FileRenamer,
     val ratings: RatingStore,
+    val trash: TrashIndex = TrashIndex { emptyList() },
+    val copies: CleanCopies = CleanCopies { item, _, _ -> error("No copy of ${item.name}") },
+    val dates: TakenDates = TakenDates(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     val knownRatings = ConcurrentHashMap<String, RatedFile>()
@@ -62,6 +65,22 @@ class PanesViewModel(
 
     /** Vraagt wat er nodig is om sterren in foto's te bewaren. */
     var prepareRating: suspend () -> Boolean = { false }
+
+    /** Zet bestanden in de prullenbak (true) of terug (false). Geeft wat gelukt is. */
+    var requestTrash: suspend (List<Uri>, Boolean) -> List<Uri> = { _, _ -> emptyList() }
+
+    /** Wist bestanden voorgoed. Geeft wat gelukt is. */
+    var requestDelete: suspend (List<Uri>) -> List<Uri> = { emptyList() }
+
+    /** Of Android zelf nog bevestiging vraagt voor er iets voorgoed weg is. */
+    var asksBeforeDelete: () -> Boolean = { false }
+
+    /** Toont de lijst met apps om naar te delen. */
+    var openShare: (List<Uri>, String) -> Boolean = { _, _ -> false }
+
+    /** Zonder deze toegang laat Android de plaats weg uit elke foto die we lezen. */
+    var mayReadLocation: () -> Boolean = { true }
+    var requestLocation: suspend () -> Boolean = { true }
 
     private fun newPane(settings: Settings) = BrowserViewModel(this, settings, viewModelScope, io)
 
@@ -123,6 +142,8 @@ class PanesViewModel(
     // Wat in het ene venster wijzigt, klopt meteen ook in het andere.
 
     fun showRatings(found: Map<String, Int>) = panes.forEach { it.showRatings(found) }
+
+    fun removed(uris: Set<Uri>) = panes.forEach { it.removed(uris) }
 
     fun forgetUndo(files: List<RenamedFile>) = panes.forEach { it.forgetUndo(files) }
 

@@ -4,6 +4,7 @@
     <string name="folders">Mappen</string>
     <string name="all_folders">Alle mappen</string>
     <string name="tablet">Tablet</string>
+    <string name="phone">Telefoon</string>
     <string name="favorites_empty">Kies een map en tik op de ster om ze hier te bewaren.</string>
     <string name="favorite_add">Toevoegen aan favorieten</string>
     <string name="favorite_remove">Verwijderen uit favorieten</string>
@@ -132,11 +133,73 @@
     <string name="reading_ratings">Sterren lezen…</string>
     <string name="rating_no_access">Sterren geven lukt pas als FolderVision de locatie in je foto\'s mag lezen. Anders zou Android die uit de foto wissen.</string>
     <string name="manage_media_title">Sterren geven zonder telkens te bevestigen?</string>
-    <string name="manage_media_text">FolderVision bewaart sterren in de foto zelf. Android vraagt daarvoor elke keer je toestemming. Wil je dat niet, geef FolderVision dan in de instellingen toestemming om media te beheren. Dat geldt dan ook voor hernoemen.</string>
+    <string name="manage_media_text">FolderVision bewaart sterren in de foto zelf. Android vraagt daarvoor elke keer je toestemming. Wil je dat niet, geef FolderVision dan in de instellingen toestemming om media te beheren. Dat geldt dan ook voor hernoemen en verwijderen.</string>
     <string name="manage_media_no">Telkens vragen</string>
     <plurals name="stars"><item quantity="one">%d ster</item><item quantity="other">%d sterren</item></plurals>
     <plurals name="rating_unsupported"><item quantity="one">%d bestand kan geen sterren krijgen. Dat lukt enkel bij JPG en PNG.</item><item quantity="other">%d bestanden kunnen geen sterren krijgen. Dat lukt enkel bij JPG en PNG.</item></plurals>
     <plurals name="rating_failed"><item quantity="one">Bij %d foto zijn de sterren niet bewaard.</item><item quantity="other">Bij %d foto\'s zijn de sterren niet bewaard.</item></plurals>
     <string name="split_open">Venster splitsen</string>
     <string name="split_close">Dit venster sluiten</string>
+    <string name="search">Zoeken</string>
+    <string name="search_hint">Zoek op naam of map</string>
+    <string name="search_close">Zoeken sluiten</string>
+    <string name="searching">Zoeken…</string>
+    <string name="search_nothing">Niets gevonden</string>
+    <string name="search_everywhere">In alle mappen zoeken</string>
+    <string name="date">Datum</string>
+    <string name="date_title">Welke datum zoek je?</string>
+    <string name="date_none">Geen foto\'s of video\'s met een datum gevonden.</string>
+    <string name="date_reading">Datums lezen uit je foto\'s…</string>
+    <string name="date_period">Van … tot …</string>
+    <string name="date_clear">Datum wissen</string>
+    <string name="on_this_day">Op deze dag</string>
+    <string name="on_this_day_date">Op deze dag: %1$s</string>
+    <string name="on_this_day_nothing">Geen foto\'s of video\'s van deze dag in vorige jaren</string>
+    <plurals name="years_ago"><item quantity="one">%d jaar geleden</item><item quantity="other">%d jaar geleden</item></plurals>
+    <string name="slideshow">Diavoorstelling</string>
+    <string name="slideshow_stop">Diavoorstelling stoppen</string>
+    <string name="slideshow_pause">Pauzeren</string>
+    <string name="slideshow_play">Verder afspelen</string>
+    <string name="slideshow_shuffle">Willekeurige volgorde</string>
+    <string name="slideshow_speed">Tijd per foto</string>
+    <string name="slideshow_seconds">%d s</string>
+    <string name="share">Delen</string>
+    <string name="share_question">Welke gegevens wil je eerst wissen?</string>
+    <string name="share_all">Alles verwijderen</string>
+    <string name="share_location">Locatie</string>
+    <string name="share_date">Datum en tijd</string>
+    <string name="share_camera">Camera en instellingen</string>
+    <string name="share_text">Beschrijving, maker en copyright</string>
+    <string name="share_nothing">Je deelt de bestanden zoals ze zijn, met alle gegevens erin.</string>
+    <string name="share_original">Je deelt een kopie, het origineel verandert niet. Sterren en andere extra gegevens gaan er ook uit.</string>
+    <string name="share_date_name">De kopie krijgt een neutrale naam, want in een bestandsnaam staat vaak een datum.</string>
+    <string name="share_video">Uit video\'s gaan altijd alle gegevens.</string>
+    <string name="share_converted">HEIC en RAW worden als JPG gedeeld.</string>
+    <string name="share_busy">Gegevens wissen… %1$d/%2$d</string>
+    <plurals name="share_failed"><item quantity="one">%d bestand is niet gedeeld, omdat de gegevens er niet uit konden.</item><item quantity="other">%d bestanden zijn niet gedeeld, omdat de gegevens er niet uit konden.</item></plurals>
+    <string name="share_none">Delen is niet gelukt.</string>
+    <string name="delete">Verwijderen</string>
+    <plurals name="trashed"><item quantity="one">%d bestand in de prullenbak</item><item quantity="other">%d bestanden in de prullenbak</item></plurals>
+    <string name="trash_failed">Verwijderen is niet gelukt.</string>
+    <string name="trash">Prullenbak</string>
+    <string name="trash_text">Android wist deze bestanden vanzelf na 30 dagen.</string>
+    <string name="trash_empty">De prullenbak is leeg</string>
+    <string name="trash_restore">Terugzetten</string>
+    <string name="trash_delete">Definitief wissen</string>
+    <plurals name="trash_delete_question"><item quantity="one">%d bestand definitief wissen?</item><item quantity="other">%d bestanden definitief wissen?</item></plurals>
+    <string name="trash_delete_text">Dit kun je niet ongedaan maken.</string>
+    <plurals name="days_left"><item quantity="one">nog %d dag</item><item quantity="other">nog %d dagen</item></plurals>
+    <string name="info">Informatie</string>
+    <string name="info_file">Bestand</string>
+    <string name="info_folder">Map</string>
+    <string name="info_taken">Gemaakt</string>
+    <string name="info_camera">Camera</string>
+    <string name="info_settings">Instellingen</string>
+    <string name="info_location">Locatie</string>
+    <string name="info_no_location">Geen locatie in dit bestand</string>
+    <string name="info_allow_location">Locatie tonen</string>
+    <string name="info_open_map">Openen in een kaart-app</string>
+    <string name="info_no_map">Er is geen kaart-app op dit toestel.</string>
+    <string name="info_description">Beschrijving</string>
+    <string name="info_maker">Maker</string>
 </resources>
