@@ -313,6 +313,35 @@ object CleanCopy {
             muxer?.release()
             extractor.release()
         }
+        if (target.extension != "webm") RandomAccessFile(target, "rw").use { eraseTimes(it, 0, it.length()) }
+    }
+
+    /** Android zet zelf het tijdstip van de kopie en zijn versie in een MP4. Die gaan er ook uit, zonder iets te verschuiven. */
+    internal fun eraseTimes(file: RandomAccessFile, from: Long, until: Long) {
+        var start = from
+        while (start + 8 <= until) {
+            file.seek(start)
+            var size = file.readInt().toLong() and 0xffffffffL
+            val name = String(ByteArray(4).also(file::readFully), ISO_8859_1)
+            if (size == 1L) size = file.readLong()
+            if (size == 0L) size = until - start
+            if (size < 8 || start + size > until) throw IOException("Damaged video")
+            when (name) {
+                "moov", "trak", "mdia" -> eraseTimes(file, start + 8, start + size)
+                "mvhd", "tkhd", "mdhd" -> {
+                    file.seek(start + 8)
+                    val long = file.read() == 1
+                    file.seek(start + 12)
+                    file.write(ByteArray(if (long) 16 else 8))
+                }
+                "meta", "udta" -> {
+                    file.seek(start + 4)
+                    file.write("free".toByteArray(ISO_8859_1))
+                    file.write(ByteArray((size - 8).toInt()))
+                }
+            }
+            start += size
+        }
     }
 
     private fun ByteArray.startsWith(mark: String) =

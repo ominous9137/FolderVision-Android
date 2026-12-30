@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CompletableDeferred
+import java.io.File
 
 private enum class Access { None, Partial, Full }
 
@@ -68,6 +69,7 @@ class MainActivity : ComponentActivity() {
                     ratings = AndroidRatingStore(context),
                     trash = AndroidTrashIndex(context),
                     copies = AndroidCleanCopies(context),
+                    dates = TakenDates(File(context.noBackupFilesDir, "dates")),
                 )
             }
         }

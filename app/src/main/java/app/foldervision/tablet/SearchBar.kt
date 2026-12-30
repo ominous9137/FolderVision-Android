@@ -21,6 +21,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -60,7 +61,6 @@ fun SearchBar(model: BrowserViewModel) {
     val filter = model.filter
     val focus = remember { FocusRequester() }
     val keyboard = LocalFocusManager.current
-    var choosing by remember { mutableStateOf(false) }
     // Kom je van 'Op deze dag', dan hoeft het toetsenbord niet open.
     LaunchedEffect(Unit) { if (!filter.searching) focus.requestFocus() }
     Column {
@@ -85,7 +85,7 @@ fun SearchBar(model: BrowserViewModel) {
             Arrangement.spacedBy(8.dp),
         ) {
             FilterChip(
-                filter.date != null, { keyboard.clearFocus(); choosing = true },
+                filter.date != null, { keyboard.clearFocus(); model.chooseDate(true) },
                 label = { Text(filter.date?.text() ?: stringResource(R.string.date)) },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_calendar), null, Modifier.size(18.dp)) },
             )
@@ -93,9 +93,9 @@ fun SearchBar(model: BrowserViewModel) {
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
-    if (choosing) {
-        DateDialog(model.days, filter.date, { choosing = false }) {
-            choosing = false
+    if (model.choosingDate) {
+        DateDialog(model.days, model.readingDates, filter.date, { model.chooseDate(false) }) {
+            model.chooseDate(false)
             model.changeFilter(model.filter.copy(date = it))
         }
     }
@@ -103,7 +103,7 @@ fun SearchBar(model: BrowserViewModel) {
 
 /** Kies een jaar, en als je wilt ook een maand en een dag. Enkel wat er echt is, staat erbij. */
 @Composable
-private fun DateDialog(days: Set<LocalDate>, chosen: DateFilter?, onDismiss: () -> Unit, onChoose: (DateFilter?) -> Unit) {
+private fun DateDialog(days: Set<LocalDate>, reading: Boolean, chosen: DateFilter?, onDismiss: () -> Unit, onChoose: (DateFilter?) -> Unit) {
     val range = chosen as? DateFilter.Range
     var year by remember { mutableStateOf(range?.first?.year?.takeIf { it == range.last.year }) }
     var month by remember { mutableStateOf(range?.let { YearMonth.from(it.first) }?.takeIf { year != null && it == YearMonth.from(range.last) }) }
@@ -119,7 +119,10 @@ private fun DateDialog(days: Set<LocalDate>, chosen: DateFilter?, onDismiss: () 
         title = { Text(stringResource(R.string.date_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()).testTag("dates"), Arrangement.spacedBy(8.dp)) {
-                if (days.isEmpty()) Text(stringResource(R.string.date_none))
+                if (reading) {
+                    Text(stringResource(R.string.date_reading))
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                } else if (days.isEmpty()) Text(stringResource(R.string.date_none))
                 Chips(days.map { it.year }.distinct().sortedDescending(), year, { it.toString() }) {
                     year = it
                     month = null
@@ -138,7 +141,7 @@ private fun DateDialog(days: Set<LocalDate>, chosen: DateFilter?, onDismiss: () 
                     Chips(days.filter { YearMonth.from(it) == month }.sorted(), day, { it.dayOfMonth.toString() }) { day = it }
                 }
                 HorizontalDivider()
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                FlowRow {
                     TextButton({ onChoose(DateFilter.onThisDay()) }) { Text(stringResource(R.string.on_this_day)) }
                     TextButton({ period = true }) { Text(stringResource(R.string.date_period)) }
                     if (chosen != null) TextButton({ onChoose(null) }) { Text(stringResource(R.string.date_clear)) }

@@ -30,6 +30,7 @@ class PanesViewModel(
     val ratings: RatingStore,
     val trash: TrashIndex = TrashIndex { emptyList() },
     val copies: CleanCopies = CleanCopies { item, _, _ -> error("No copy of ${item.name}") },
+    val dates: TakenDates = TakenDates(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     val knownRatings = ConcurrentHashMap<String, RatedFile>()

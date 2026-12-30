@@ -49,7 +49,7 @@ fun DateFilter.Range.label(locale: Locale = dutch): String {
 
 /** De dag waarop een foto of video gemaakt is, volgens de klok van dit toestel. */
 val MediaItem.day: LocalDate?
-    get() = details?.date?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() }
+    get() = details?.date?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate() }
 
 private val accents = Regex("\\p{Mn}+")
 

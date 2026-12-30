@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -48,6 +49,7 @@ class BrowserViewModel(
     private var historyIndex by mutableIntStateOf(-1)
     private var refreshJob: Job? = null
     private var ratingsJob: Job? = null
+    private var datesJob: Job? = null
 
     /** Volgnummer van de laatste keer dat een map gelezen werd; oudere antwoorden vervallen. */
     @Volatile
@@ -121,6 +123,11 @@ class BrowserViewModel(
 
     /** Of de zoekbalk open staat. */
     var searching by mutableStateOf(false)
+        private set
+
+    var choosingDate by mutableStateOf(false)
+        private set
+    var readingDates by mutableStateOf(false)
         private set
 
     /** Zoeken gebeurt ook in de submappen; na het zoeken staat dat weer zoals voordien. */
@@ -259,7 +266,7 @@ class BrowserViewModel(
         val (folders, media) = withContext(io) {
             val details = panes.mediaIndex.details(path, deep)
             val files = if (deep) FolderReader.mediaWithSubfolders(path) { loadId == id } else FolderReader.media(path)
-            val complete = files.map { it.copy(details = details[it.path.lowercase()], rating = knownRating(it)) }
+            val complete = files.map { it.copy(details = details[it.path.lowercase()]?.let { found -> withDate(it.path, found) }, rating = knownRating(it)) }
             (if (deep) emptyList() else FolderReader.children(path)) to sortMedia(complete, order)
         }
         if (loadId != id) return
@@ -271,7 +278,49 @@ class BrowserViewModel(
         if (openFile != null && all.none { it.path == openFile }) closeFile()
         // Bestanden die intussen in het andere venster een andere naam kregen, kun je hier niet meer hernoemen.
         if (!busy && renaming?.media?.any { item -> all.none { it.path == item.path } } == true) renaming = null
-        readRatings()
+        readDates()
+    }
+
+    private fun withDate(path: String, details: MediaDetails) =
+        if (details.taken != 0L) details else details.copy(taken = panes.dates.find(path, details) ?: 0)
+
+    /** Opnamedatums die Android niet kent, lezen we pas als je op datum zoekt. Daarna volgen de sterren. */
+    private fun readDates() {
+        datesJob?.cancel()
+        val unread = if (filter.date == null && !choosingDate) emptyList() else all.filter { it.details?.taken == 0L }
+        readingDates = unread.isNotEmpty()
+        if (unread.isEmpty()) {
+            readRatings()
+            return
+        }
+        ratingsJob?.cancel()
+        datesJob = scope.launch {
+            try {
+                val waiting = unread.iterator()
+                while (waiting.hasNext()) {
+                    val found = withContext(io) {
+                        val stop = System.nanoTime() + 400_000_000
+                        buildMap {
+                            while (waiting.hasNext() && System.nanoTime() < stop) {
+                                ensureActive()
+                                waiting.next().let { put(it.path, panes.dates.read(it, it.details!!)) }
+                            }
+                        }
+                    }
+                    all = all.map { item -> found[item.path]?.let { item.copy(details = item.details?.copy(taken = it)) } ?: item }
+                    if (filter.date != null) applyFilter()
+                }
+                readingDates = false
+                readRatings()
+            } finally {
+                withContext(NonCancellable + io) { panes.dates.save() }
+            }
+        }
+    }
+
+    fun chooseDate(open: Boolean) {
+        choosingDate = open
+        if (open) readDates()
     }
 
     private fun knownRating(item: MediaItem): Int? {
@@ -339,7 +388,7 @@ class BrowserViewModel(
     fun changeFilter(value: MediaFilter) {
         filter = value
         applyFilter()
-        readRatings()
+        readDates()
     }
 
     /** Opent de zoekbalk, en zoekt meteen ook in de submappen. */
@@ -361,6 +410,7 @@ class BrowserViewModel(
     private fun endSearch(): Boolean {
         if (!searching) return false
         searching = false
+        choosingDate = false
         filter = filter.copy(query = "", date = null)
         val reload = subfoldersForSearch
         if (reload) includeSubfolders = false
@@ -371,7 +421,7 @@ class BrowserViewModel(
     fun closeSearch() {
         val reload = endSearch()
         applyFilter()
-        if (reload) reload() else readRatings()
+        if (reload) reload() else readDates()
     }
 
     /** De bovenste map waarin je nu kunt kijken. */
@@ -871,6 +921,7 @@ class BrowserViewModel(
     fun close() {
         refreshJob?.cancel()
         ratingsJob?.cancel()
+        datesJob?.cancel()
         loadId++
     }
 

@@ -57,7 +57,7 @@ fun FolderGrid(panes: PanesViewModel, model: BrowserViewModel, gridState: LazyGr
         if (model.selection == null) FolderBar(panes, model) else SelectionBar(model)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         if (model.searching && model.selection == null) SearchBar(model)
-        if (model.loading && model.includeSubfolders) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if ((model.loading && model.includeSubfolders) || model.readingDates) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (contents == null) return@Column
         if (contents.folders.isEmpty() && contents.media.isEmpty()) {
             Empty(model)
@@ -170,7 +170,7 @@ private fun Empty(model: BrowserViewModel) = Column(
     val hidden = model.hiddenCount > 0
     val search = model.searching && model.filter.searching
     val text = when {
-        search && model.loading -> R.string.searching
+        search && (model.loading || model.readingDates) -> R.string.searching
         model.filter.date is DateFilter.SameDay -> R.string.on_this_day_nothing
         search -> R.string.search_nothing
         hidden && model.filter.minimumRating > 0 && model.readingRatings -> R.string.reading_ratings
@@ -178,7 +178,7 @@ private fun Empty(model: BrowserViewModel) = Column(
         else -> R.string.empty_folder
     }
     Text(stringResource(text), color = MaterialTheme.colorScheme.onSurfaceVariant)
-    if (search && !model.loading && model.canSearchEverywhere) {
+    if (search && !model.loading && !model.readingDates && model.canSearchEverywhere) {
         TextButton(model::searchEverywhere) { Text(stringResource(R.string.search_everywhere)) }
     }
     if (hidden && model.filter.active) TextButton({ model.changeFilter(model.filter.copy(kind = MediaKind.All, minimumRating = 0)) }) { Text(stringResource(R.string.filter_clear)) }

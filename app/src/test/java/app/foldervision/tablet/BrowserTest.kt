@@ -537,8 +537,14 @@ class BrowserTest {
         days["DJI_1.JPG"] = today.minusYears(3)
         days["DJI_2.JPG"] = today.minusYears(1)
         days["DJI_10.JPG"] = today
+        // Deze datum kent Android niet; ze staat enkel in de foto zelf.
+        picture(File(trip, "oud.jpg"))
+        ExifInterface(File(trip, "oud.jpg")).run {
+            setAttribute(ExifInterface.TAG_DATETIME_ORIGINAL, java.time.format.DateTimeFormatter.ofPattern("yyyy:MM:dd 12:00:00").format(today.minusYears(2)))
+            saveAttributes()
+        }
         compose.onNodeWithText("Op deze dag").performClick()
-        waitUntil { names() == listOf("DJI_2.JPG", "DJI_1.JPG") }
+        waitUntil { names() == listOf("DJI_2.JPG", "oud.jpg", "DJI_1.JPG") }
         compose.onNodeWithText("3 jaar geleden").assertIsDisplayed()
         // Vanuit een lege map kun je overal zoeken.
         compose.runOnUiThread { model.select("${temp.root.path}/Muziek"); model.openSearch(); model.changeFilter(MediaFilter(query = "dji")) }

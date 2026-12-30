@@ -6,8 +6,12 @@ import android.net.Uri
 import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -23,10 +27,15 @@ data class MediaDetails(
     val width: Int,
     val height: Int,
     val mimeType: String?,
-    /** Wanneer de foto of video gemaakt is, of 0 als dat niet geweten is. */
+    /** Wanneer de foto of video gemaakt is, 0 zolang we dat niet weten, of [TakenDates.NONE] als het er niet in staat. */
     val taken: Long = 0,
 ) {
-    val date get() = if (taken > 0) taken else modified
+    /** Zonder opnamedatum telt de wijzigingsdatum. Null zolang het bestand nog gelezen moet worden. */
+    val date get() = when {
+        taken > 0 -> taken
+        taken == TakenDates.NONE -> modified
+        else -> null
+    }
 }
 
 /** De volgorde hier is de volgorde op het scherm. */
@@ -123,6 +132,52 @@ object DetailFormat {
         }
         val text = "%.2f".format(locale, value)
         return if (portrait) "1:$text" else "$text:1"
+    }
+}
+
+/**
+ * Android laat de opnamedatum weg bij foto's die later gekopieerd zijn en geen tijdzone bevatten.
+ * Dan lezen we ze zelf uit het bestand, en onthouden we ze op dit toestel.
+ */
+class TakenDates(private val store: File? = null) {
+    private class Known(val modified: Long, val size: Long, val taken: Long)
+
+    private val known by lazy { ConcurrentHashMap<String, Known>().also { map -> store?.let { runCatching { load(it, map) } } } }
+    private var changed = false
+
+    fun find(path: String, details: MediaDetails): Long? =
+        known[path]?.takeIf { it.modified == details.modified && it.size == details.size }?.taken
+
+    fun read(item: MediaItem, details: MediaDetails): Long {
+        val taken = MetadataReader.read(RenameItem(item.path, 0), item.isVideo).taken
+            ?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli()?.takeIf { it > 0 } ?: NONE
+        known[item.path] = Known(details.modified, details.size, taken)
+        changed = true
+        return taken
+    }
+
+    @Synchronized
+    fun save() {
+        if (!changed || store == null) return
+        changed = false
+        val fresh = File(store.path + ".new")
+        DataOutputStream(fresh.outputStream().buffered()).use { output ->
+            known.forEach { (path, value) ->
+                output.writeUTF(path)
+                output.writeLong(value.modified)
+                output.writeLong(value.size)
+                output.writeLong(value.taken)
+            }
+        }
+        fresh.renameTo(store)
+    }
+
+    private fun load(file: File, map: MutableMap<String, Known>) = DataInputStream(file.inputStream().buffered()).use { input ->
+        while (true) map[input.readUTF()] = Known(input.readLong(), input.readLong(), input.readLong())
+    }
+
+    companion object {
+        const val NONE = -1L
     }
 }
 

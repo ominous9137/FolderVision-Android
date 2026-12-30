@@ -149,6 +149,7 @@
     <string name="date">Datum</string>
     <string name="date_title">Welke datum zoek je?</string>
     <string name="date_none">Geen foto\'s of video\'s met een datum gevonden.</string>
+    <string name="date_reading">Datums lezen uit je foto\'s…</string>
     <string name="date_period">Van … tot …</string>
     <string name="date_clear">Datum wissen</string>
     <string name="on_this_day">Op deze dag</string>

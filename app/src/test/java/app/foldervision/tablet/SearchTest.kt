@@ -49,4 +49,19 @@ class SearchTest {
         assertEquals("2025", DateFilter.year(2025).label())
         assertEquals("juli 2025", DateFilter.month(YearMonth.of(2025, 7)).label())
     }
+
+    @Test
+    fun `dates read from photos are kept until the photo changes`() {
+        val store = java.io.File.createTempFile("dates", null)
+        val details = MediaDetails(null, 5, 1000, 0, 0, 0, 0, null)
+        assertNull(details.date)
+        val dates = TakenDates(store)
+        assertEquals(TakenDates.NONE, dates.read(item("zonder.jpg"), details))
+        dates.save()
+        val again = TakenDates(store)
+        assertEquals(TakenDates.NONE, again.find("/foto//zonder.jpg", details))
+        assertNull(again.find("/foto//zonder.jpg", details.copy(modified = 2000)))
+        assertEquals(1000L, details.copy(taken = TakenDates.NONE).date)
+        store.delete()
+    }
 }

@@ -130,4 +130,28 @@ class SharedCopyTest {
         assertThrows(IOException::class.java) { CleanCopy.create(MediaItem(gif.path, "a.gif", false), everything, 1, folder) }
         assertEquals(0, folder.list()!!.size)
     }
+
+    @Test
+    fun `video copies carry no time of sharing or Android version`() {
+        fun box(name: String, content: ByteArray) =
+            ByteBuffer.allocate(8).putInt(content.size + 8).put(name.toByteArray()).array() + content
+        fun header(long: Boolean) = byteArrayOf(if (long) 1 else 0, 0, 0, 0) + ByteArray(if (long) 16 else 8) { 7 } + ByteArray(12) { 9 }
+        val video = temp.newFile("a.mp4").apply {
+            writeBytes(
+                box("mdat", "mvhd-beeld".toByteArray()) + box(
+                    "moov",
+                    box("mvhd", header(false)) + box("meta", "com.android.version".toByteArray()) +
+                        box("trak", box("tkhd", header(true)) + box("mdia", box("mdhd", header(false)))),
+                ),
+            )
+        }
+        val size = video.length()
+        java.io.RandomAccessFile(video, "rw").use { CleanCopy.eraseTimes(it, 0, it.length()) }
+        val bytes = video.readBytes()
+        assertEquals(size, video.length())
+        assertFalse(7.toByte() in bytes)
+        assertEquals(36, bytes.count { it == 9.toByte() })
+        assertFalse(text(video).contains("version"))
+        assertTrue(text(video).contains("mvhd-beeld"))
+    }
 }
