@@ -10,7 +10,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -22,6 +27,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.dp
+import androidx.exifinterface.media.ExifInterface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -33,6 +39,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w1480dp-h924dp-land-xhdpi")
@@ -66,12 +74,18 @@ class BrowserTest {
         volumes = { listOf(Volume(temp.root.path, "Tablet")) },
         mediaIndex = { folder, _ ->
             File(folder).walk().filter { it.isFile }.associate {
-                it.path.lowercase() to MediaDetails(Uri.parse("content://test/${it.name}"), it.length(), 0, 0, 0, 4000, 2250, "image/jpeg")
+                val taken = days[it.name]?.atTime(12, 0)?.atZone(ZoneId.systemDefault())?.toInstant()?.toEpochMilli() ?: 0
+                it.path.lowercase() to MediaDetails(Uri.parse("content://test/${it.name}"), it.length(), 0, 0, 0, 4000, 2250, "image/jpeg", taken)
             }
         },
         renamer = { _, from, to -> check(!File(to).exists() && File(from).renameTo(File(to))) },
         ratings = TestRatings,
+        trash = { trashed.map { TrashedItem(Uri.parse("content://test/${it.name}"), it.name, false, System.currentTimeMillis() + 86_500_000L * 30) } },
+        copies = { item, remove, number -> Uri.parse("content://copy/$number/${item.name}/${remove.size}") },
     ).apply {
+        requestTrash = { uris, trash -> if (mayWrite) uris.onEach { move(it, trash) } else emptyList() }
+        requestDelete = { uris -> uris.onEach { uri -> trashed.single { it.name == uri.lastPathSegment }.delete() } }
+        openShare = { uris, type -> shared += uris.map { it.toString() } to type; true }
         requestWrite = { mayWrite }
         prepareRating = { true }
     }
@@ -88,6 +102,16 @@ class BrowserTest {
     }
 
     private var mayWrite = true
+    private val days = mutableMapOf<String, LocalDate>()
+    private val shared = mutableListOf<Pair<List<String>, String>>()
+    private val bin get() = File(temp.root, ".bin").apply { mkdirs() }
+    private val trashed get() = bin.listFiles().orEmpty().sorted()
+
+    private fun move(uri: Uri, trash: Boolean) {
+        val name = uri.lastPathSegment!!
+        val (from, to) = if (trash) File(trip, name) to File(bin, name) else File(bin, name) to File(trip, name)
+        check(from.renameTo(to))
+    }
 
     private fun picture(file: File) = file.outputStream().use {
         Bitmap.createBitmap(60, 40, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
@@ -135,7 +159,7 @@ class BrowserTest {
         compose.onNodeWithText("2/3").assertIsDisplayed()
 
         tap("2025", "tree")
-        waitUntil { model.openFile == null }
+        waitUntil { model.openFile == null && model.contents != null }
         compose.onNodeWithText("Geen foto's of video's in deze map").assertIsDisplayed()
     }
 
@@ -439,5 +463,188 @@ class BrowserTest {
         compose.waitForIdle()
         assertTrue(label.getUnclippedBoundsInRoot().right <= menu().left + 1.dp)
         assertTrue(menu().right <= sidebar.right)
+    }
+
+    private fun names() = model.contents?.media.orEmpty().map { it.name }
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port-xxhdpi")
+    fun `on a phone you see the folders or the photos, and back returns to the folders`() {
+        compose.onNodeWithTag("content").assertDoesNotExist()
+        compose.onNodeWithTag("tree").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Openklappen").performClick()
+        tap("2026", "tree")
+        compose.onNodeWithTag("tree").assertDoesNotExist()
+        tap("vakantie", "grid")
+        waitForText("DJI_1.JPG", "grid")
+        val grid = compose.onNodeWithTag("grid").getUnclippedBoundsInRoot()
+        assertEquals(411f, (grid.right - grid.left).value, 1f)
+        // Drie miniaturen naast elkaar.
+        val tops = listOf("DJI_1.JPG", "DJI_2.JPG", "DJI_10.JPG").map { compose.onNode(inside(it, "grid")).getUnclippedBoundsInRoot().top }
+        assertEquals(1, tops.distinct().size)
+
+        tap("DJI_1.JPG", "grid")
+        compose.onNodeWithTag("viewer").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Delen").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Diavoorstelling").assertIsDisplayed()
+        // De mappen even bekijken, en dan terug naar de foto.
+        compose.onNodeWithContentDescription("Mappenvenster tonen of verbergen").performClick()
+        compose.onNodeWithTag("tree").assertIsDisplayed()
+        systemBack()
+        compose.onNodeWithTag("viewer").assertIsDisplayed()
+        systemBack()
+        compose.onNodeWithTag("grid").assertIsDisplayed()
+        systemBack()
+        waitForText("vakantie", "grid")
+        systemBack()
+        compose.onNodeWithTag("tree").assertIsDisplayed()
+        compose.waitForIdle()
+        assertTrue(!model.handlesBack)
+    }
+
+    @Test
+    fun `searching looks in subfolders and ends where it began`() {
+        picture(File(temp.root, "Foto/2025/Strand.jpg"))
+        days["DJI_1.JPG"] = LocalDate.of(2024, 7, 12)
+        days["DJI_2.JPG"] = LocalDate.of(2024, 8, 1)
+        days["Strand.jpg"] = LocalDate.of(2025, 7, 3)
+        tap("Foto", "tree")
+        waitForText("2026", "grid")
+        compose.onNodeWithContentDescription("Zoeken").performClick()
+        compose.onNodeWithTag("search").performTextInput("strand")
+        waitUntil { names() == listOf("Strand.jpg") }
+        compose.onNodeWithTag("search").performTextClearance()
+        waitUntil { names().size == 4 }
+
+        compose.onNodeWithText("Datum").performClick()
+        compose.onNode(inside("2025", "dates")).assertExists()
+        compose.onNode(inside("2024", "dates")).performClick()
+        compose.onNode(inside("jul", "dates")).performClick()
+        compose.onNode(hasText("Zoeken") and hasClickAction()).performClick()
+        waitUntil { names() == listOf("DJI_1.JPG") }
+        compose.onNodeWithText("juli 2024").assertIsDisplayed()
+
+        systemBack()
+        waitForText("2026", "grid")
+        assertTrue(!model.includeSubfolders && !model.searching)
+    }
+
+    @Test
+    fun `on this day shows earlier years, the last one first`() {
+        val today = LocalDate.now()
+        // Op 29 februari bestaat dezelfde dag vorig jaar niet.
+        org.junit.Assume.assumeTrue(today.dayOfYear != 60)
+        days["DJI_1.JPG"] = today.minusYears(3)
+        days["DJI_2.JPG"] = today.minusYears(1)
+        days["DJI_10.JPG"] = today
+        compose.onNodeWithText("Op deze dag").performClick()
+        waitUntil { names() == listOf("DJI_2.JPG", "DJI_1.JPG") }
+        compose.onNodeWithText("3 jaar geleden").assertIsDisplayed()
+        // Vanuit een lege map kun je overal zoeken.
+        compose.runOnUiThread { model.select("${temp.root.path}/Muziek"); model.openSearch(); model.changeFilter(MediaFilter(query = "dji")) }
+        waitUntil { !model.loading && model.contents != null }
+        compose.onNodeWithText("In alle mappen zoeken").performClick()
+        waitUntil { names().size == 3 }
+    }
+
+    @Test
+    fun `a deleted photo makes place for the next, and comes back`() {
+        openTrip()
+        tap("DJI_2.JPG", "grid")
+        mayWrite = false
+        compose.onNodeWithContentDescription("Verwijderen").performClick()
+        waitUntil { !model.busy }
+        assertTrue(model.openFile!!.endsWith("DJI_2.JPG"))
+        mayWrite = true
+        compose.onNodeWithContentDescription("Verwijderen").performClick()
+        waitUntil { model.openFile?.endsWith("DJI_10.JPG") == true && !model.busy }
+        compose.onNodeWithText("2/2").assertIsDisplayed()
+        compose.onNodeWithTag("viewer").assertIsDisplayed()
+        // Ook de laatste, dan komt die ervoor.
+        compose.onNodeWithContentDescription("Verwijderen").performClick()
+        waitUntil { model.openFile?.endsWith("DJI_1.JPG") == true && !model.busy }
+        compose.onNodeWithText("1 bestand in de prullenbak").assertIsDisplayed()
+        compose.onNodeWithText("Ongedaan maken").performClick()
+        waitUntil { names() == listOf("DJI_1.JPG", "DJI_10.JPG") }
+
+        compose.onNodeWithText("Prullenbak").performClick()
+        waitForText("DJI_2.JPG", "trash")
+        tap("DJI_2.JPG", "trash")
+        compose.onNodeWithText("Terugzetten").performClick()
+        waitUntil { names().size == 3 && model.trash?.isEmpty() == true }
+        systemBack()
+        waitForText("DJI_2.JPG", "grid")
+    }
+
+    @Test
+    fun `deleting forever asks first`() {
+        openTrip()
+        compose.runOnUiThread { model.moveToTrash(model.contents!!.media.take(2)) }
+        waitUntil { trashed.size == 2 && !model.busy }
+        compose.onNodeWithText("Prullenbak").performClick()
+        tap("DJI_1.JPG", "trash")
+        compose.onNodeWithText("Definitief wissen").performClick()
+        compose.onNodeWithText("1 bestand definitief wissen?").assertIsDisplayed()
+        compose.onNodeWithText("Annuleren").performClick()
+        assertEquals(2, trashed.size)
+        compose.onNodeWithText("Definitief wissen").performClick()
+        compose.onAllNodes(hasText("Definitief wissen")).onLast().performClick()
+        waitUntil { trashed.map { it.name } == listOf("DJI_2.JPG") }
+    }
+
+    @Test
+    fun `sharing asks what to remove and remembers it`() {
+        openTrip()
+        tap("DJI_1.JPG", "grid")
+        compose.onNodeWithContentDescription("Delen").performClick()
+        compose.onNode(hasText("Locatie") and isToggleable()).assertIsOn()
+        compose.onNode(hasText("Locatie") and isToggleable()).performClick()
+        compose.onNodeWithText("Je deelt de bestanden zoals ze zijn, met alle gegevens erin.").assertIsDisplayed()
+        fun confirm() = compose.onNode(hasText("Delen") and hasClickAction()).performClick()
+        confirm()
+        waitUntil { shared.size == 1 }
+        assertEquals(listOf("content://test/DJI_1.JPG") to "image/*", shared[0])
+
+        compose.onNodeWithContentDescription("Delen").performClick()
+        compose.onNode(hasText("Alles verwijderen") and isToggleable()).performClick()
+        compose.onNode(hasText("Datum en tijd") and isToggleable()).assertIsOn()
+        confirm()
+        waitUntil { shared.size == 2 }
+        assertEquals(listOf("content://copy/1/DJI_1.JPG/4"), shared[1].first)
+        assertEquals(Personal.entries.toSet(), settings.shareRemoves)
+    }
+
+    @Test
+    fun `a slideshow fills the screen, goes round and returns to its photo`() {
+        openTrip()
+        tap("DJI_2.JPG", "grid")
+        compose.onNodeWithContentDescription("Diavoorstelling").performClick()
+        compose.onNodeWithTag("slideshow").assertIsDisplayed()
+        compose.onNodeWithTag("sidebar").assertDoesNotExist()
+        compose.runOnUiThread { model.slideshow!!.togglePlaying() }
+        compose.waitForIdle()
+        assertEquals("DJI_2.JPG", model.slideshow!!.current.name)
+        repeat(2) { compose.onNodeWithContentDescription("Volgende").performClick() }
+        assertEquals("DJI_1.JPG", model.slideshow!!.current.name)
+        compose.onNodeWithContentDescription("Willekeurige volgorde").performClick()
+        assertEquals("DJI_1.JPG", model.slideshow!!.current.name)
+        systemBack()
+        compose.waitForIdle()
+        compose.onNodeWithTag("viewer").assertIsDisplayed()
+        assertTrue(model.openFile!!.endsWith("DJI_1.JPG"))
+        compose.onNodeWithTag("sidebar").assertIsDisplayed()
+    }
+
+    @Test
+    fun `information stays open while you go to the next photo`() {
+        ExifInterface(File(trip, "DJI_1.JPG")).run { setLatLong(50.5, 4.25); setAttribute(ExifInterface.TAG_MODEL, "Testcamera"); saveAttributes() }
+        openTrip()
+        tap("DJI_1.JPG", "grid")
+        compose.onNodeWithContentDescription("Informatie").performClick()
+        waitForText("Testcamera", "info")
+        compose.onNode(inside("50.50000, 4.25000", "info")).assertExists()
+        compose.onNodeWithTag("viewer").performTouchInput { swipeLeft() }
+        waitForText("DJI_2.JPG", "info")
+        waitForText("Geen locatie in dit bestand", "info")
     }
 }

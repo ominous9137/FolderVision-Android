@@ -23,7 +23,11 @@ data class MediaDetails(
     val width: Int,
     val height: Int,
     val mimeType: String?,
-)
+    /** Wanneer de foto of video gemaakt is, of 0 als dat niet geweten is. */
+    val taken: Long = 0,
+) {
+    val date get() = if (taken > 0) taken else modified
+}
 
 /** De volgorde hier is de volgorde op het scherm. */
 enum class DetailColumn(val title: Int, val width: Int, val numeric: Boolean = false) {
@@ -139,7 +143,7 @@ class AndroidMediaIndex(private val context: Context) : MediaIndex {
             FileColumns._ID, FileColumns.MEDIA_TYPE, FileColumns.DISPLAY_NAME, FileColumns.SIZE,
             FileColumns.DATE_MODIFIED, FileColumns.DATE_ADDED, FileColumns.DURATION,
             FileColumns.WIDTH, FileColumns.HEIGHT, FileColumns.ORIENTATION, FileColumns.MIME_TYPE,
-            FileColumns.RELATIVE_PATH,
+            FileColumns.RELATIVE_PATH, FileColumns.DATE_TAKEN,
         )
         val result = mutableMapOf<String, MediaDetails>()
         context.contentResolver.query(
@@ -170,6 +174,7 @@ class AndroidMediaIndex(private val context: Context) : MediaIndex {
                     width = if (sideways) height else width,
                     height = if (sideways) width else height,
                     mimeType = cursor.getString(10),
+                    taken = cursor.getLong(12),
                 )
             }
         }

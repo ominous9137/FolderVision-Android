@@ -17,7 +17,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 private const val MAX_RATING = 5
 
@@ -105,7 +108,7 @@ fun FilterButton(model: BrowserViewModel) {
             )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.filter_clear)) },
-                onClick = { model.changeFilter(MediaFilter()) },
+                onClick = { model.changeFilter(filter.copy(kind = MediaKind.All, minimumRating = 0)) },
                 enabled = filter.active,
             )
         }
@@ -118,18 +121,51 @@ private fun Choice(chosen: Boolean, onClick: () -> Unit, text: @Composable () ->
 
 /** Zegt het als sterren niet bewaard konden worden. */
 @Composable
-fun RatingNoticeBar(model: BrowserViewModel, modifier: Modifier) {
+fun RatingNoticeBar(model: BrowserViewModel) {
     val notice = model.ratingNotice ?: return
     val text = listOfNotNull(
         if (notice.noAccess) stringResource(R.string.rating_no_access) else null,
         if (notice.failed > 0) pluralStringResource(R.plurals.rating_failed, notice.failed, notice.failed) else null,
         if (notice.unsupported > 0) pluralStringResource(R.plurals.rating_unsupported, notice.unsupported, notice.unsupported) else null,
     ).joinToString(" ")
+    MessageBar(text, model::dismissRatingNotice)
+}
+
+/** Meldt wat er bij delen of verwijderen niet lukte. */
+@Composable
+fun NoticeBar(model: BrowserViewModel) {
+    val text = when (val notice = model.notice ?: return) {
+        Notice.TrashFailed -> stringResource(R.string.trash_failed)
+        Notice.ShareFailed -> stringResource(R.string.share_none)
+        is Notice.NotShared -> pluralStringResource(R.plurals.share_failed, notice.count, notice.count)
+    }
+    MessageBar(text, model::dismissNotice)
+}
+
+/** Na het verwijderen kun je het meteen nog terugdraaien. */
+@Composable
+fun TrashedBar(model: BrowserViewModel) {
+    val trashed = model.lastTrashed
+    if (trashed.isEmpty() || model.slideshow != null) return
+    LaunchedEffect(trashed) {
+        delay(10_000)
+        model.dismissTrashed()
+    }
+    MessageBar(pluralStringResource(R.plurals.trashed, trashed.size, trashed.size), model::dismissTrashed) {
+        TextButton(model::undoTrash, enabled = !model.busy) {
+            Text(stringResource(R.string.undo), color = MaterialTheme.colorScheme.inversePrimary)
+        }
+    }
+}
+
+@Composable
+private fun MessageBar(text: String, onDismiss: () -> Unit, action: @Composable () -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
-    Surface(modifier.padding(16.dp), RoundedCornerShape(8.dp), colors.inverseSurface, colors.inverseOnSurface) {
+    Surface(Modifier.padding(16.dp), RoundedCornerShape(8.dp), colors.inverseSurface, colors.inverseOnSurface) {
         Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, Modifier.widthIn(max = 480.dp).padding(vertical = 12.dp))
-            ToolButton(R.drawable.ic_close, R.string.close, onClick = model::dismissRatingNotice)
+            Text(text, Modifier.weight(1f, fill = false).widthIn(max = 480.dp).padding(vertical = 12.dp))
+            action()
+            ToolButton(R.drawable.ic_close, R.string.close, onClick = onDismiss)
         }
     }
 }

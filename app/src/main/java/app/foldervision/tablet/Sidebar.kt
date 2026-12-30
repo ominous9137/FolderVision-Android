@@ -1,5 +1,6 @@
 package app.foldervision.tablet
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -57,6 +58,9 @@ val starYellow = Color(0xFFE5A100)
 @Composable
 fun Sidebar(model: BrowserViewModel, modifier: Modifier) {
     Column(modifier) {
+        SidebarAction(R.drawable.ic_calendar, R.string.on_this_day, model::showOnThisDay)
+        SidebarAction(R.drawable.ic_delete, R.string.trash, model::openTrash)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Favorites(model)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -67,6 +71,15 @@ fun Sidebar(model: BrowserViewModel, modifier: Modifier) {
         }
         FolderTree(model, Modifier.weight(1f))
     }
+}
+
+@Composable
+private fun SidebarAction(icon: Int, label: Int, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 18.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Icon(painterResource(icon), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(stringResource(label), Modifier.padding(start = 12.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -92,7 +105,7 @@ private fun Favorites(model: BrowserViewModel) {
                     name = names[index],
                     highlighted = path == model.root,
                     favorite = true,
-                    onClick = { model.useAsRoot(path) },
+                    onClick = { model.pick(path, asRoot = true) },
                     hidden = sideways.hidden,
                 ) {
                     Icon(painterResource(R.drawable.ic_star), null, Modifier.size(22.dp), tint = starYellow)
@@ -129,7 +142,7 @@ private fun FolderTree(model: BrowserViewModel, modifier: Modifier) {
                     highlighted = path == model.selected,
                     favorite = false,
                     indent = row.depth * 18,
-                    onClick = { model.select(path) },
+                    onClick = { model.pick(path) },
                     hidden = sideways.hidden,
                 ) {
                     if (row.folder.hasChildren) {

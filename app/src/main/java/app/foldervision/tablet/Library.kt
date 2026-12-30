@@ -21,11 +21,23 @@ enum class MediaKind(val title: Int) {
     Videos(R.string.filter_videos),
 }
 
-data class MediaFilter(val kind: MediaKind = MediaKind.All, val minimumRating: Int = 0) {
-    val active get() = this != MediaFilter()
+data class MediaFilter(
+    val kind: MediaKind = MediaKind.All,
+    val minimumRating: Int = 0,
+    val query: String = "",
+    val date: DateFilter? = null,
+) {
+    /** Of er iets gekozen is in het filtermenu; zoeken staat daar los van. */
+    val active get() = kind != MediaKind.All || minimumRating > 0
+    val searching get() = query.isNotBlank() || date != null
 
-    fun matches(item: MediaItem) = (kind == MediaKind.All || item.isVideo == (kind == MediaKind.Videos)) &&
-        (item.rating ?: 0) >= minimumRating
+    private val name = NameQuery(query)
+
+    fun matches(item: MediaItem) = matchesUnrated(item) && (item.rating ?: 0) >= minimumRating
+
+    /** Alles behalve de sterren, want die zijn niet meteen bekend. */
+    fun matchesUnrated(item: MediaItem) = (kind == MediaKind.All || item.isVideo == (kind == MediaKind.Videos)) &&
+        name.matches(item) && (date == null || item.day?.let(date::matches) == true)
 }
 
 data class FolderContents(val folders: List<Folder>, val media: List<MediaItem>)

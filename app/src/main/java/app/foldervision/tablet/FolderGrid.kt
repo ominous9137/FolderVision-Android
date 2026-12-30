@@ -56,6 +56,7 @@ fun FolderGrid(panes: PanesViewModel, model: BrowserViewModel, gridState: LazyGr
     Column(Modifier.fillMaxSize()) {
         if (model.selection == null) FolderBar(panes, model) else SelectionBar(model)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (model.searching && model.selection == null) SearchBar(model)
         if (model.loading && model.includeSubfolders) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (contents == null) return@Column
         if (contents.folders.isEmpty() && contents.media.isEmpty()) {
@@ -73,13 +74,15 @@ fun FolderGrid(panes: PanesViewModel, model: BrowserViewModel, gridState: LazyGr
             val position = contents.folders.size + index
             if (gridState.layoutInfo.visibleItemsInfo.none { it.index == position }) gridState.scrollToItem(position)
         }
+        val space = if (model.compact) 8.dp else 16.dp
+        val yearsAgo = (model.filter.date as? DateFilter.SameDay)?.year
         LazyVerticalGrid(
             GridCells.Adaptive(model.thumbnailSize.dp),
             Modifier.fillMaxSize().testTag("grid"),
             gridState,
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = PaddingValues(space),
+            verticalArrangement = Arrangement.spacedBy(space),
+            horizontalArrangement = Arrangement.spacedBy(space),
         ) {
             items(contents.folders, key = { it.path }, contentType = { "folder" }) { folder ->
                 Tile(folder.name, onClick = { model.select(folder.path) }) {
@@ -92,7 +95,8 @@ fun FolderGrid(panes: PanesViewModel, model: BrowserViewModel, gridState: LazyGr
             items(contents.media, key = { it.path }, contentType = { "media" }) { item ->
                 Tile(
                     item.name,
-                    folder = item.folder,
+                    folder = item.day?.takeIf { yearsAgo != null }
+                        ?.let { pluralStringResource(R.plurals.years_ago, yearsAgo!! - it.year, yearsAgo - it.year) } ?: item.folder,
                     highlighted = item.path == model.lastViewed,
                     checked = model.selection?.contains(item.path),
                     onLongClick = { model.startSelection(item.path) },
@@ -164,13 +168,20 @@ private fun Empty(model: BrowserViewModel) = Column(
     Alignment.CenterHorizontally,
 ) {
     val hidden = model.hiddenCount > 0
+    val search = model.searching && model.filter.searching
     val text = when {
+        search && model.loading -> R.string.searching
+        model.filter.date is DateFilter.SameDay -> R.string.on_this_day_nothing
+        search -> R.string.search_nothing
         hidden && model.filter.minimumRating > 0 && model.readingRatings -> R.string.reading_ratings
         hidden -> R.string.empty_filter
         else -> R.string.empty_folder
     }
     Text(stringResource(text), color = MaterialTheme.colorScheme.onSurfaceVariant)
-    if (hidden) TextButton({ model.changeFilter(MediaFilter()) }) { Text(stringResource(R.string.filter_clear)) }
+    if (search && !model.loading && model.canSearchEverywhere) {
+        TextButton(model::searchEverywhere) { Text(stringResource(R.string.search_everywhere)) }
+    }
+    if (hidden && model.filter.active) TextButton({ model.changeFilter(model.filter.copy(kind = MediaKind.All, minimumRating = 0)) }) { Text(stringResource(R.string.filter_clear)) }
 }
 
 /** Het vinkje bij selecteren; null als je niet aan het selecteren bent. */
@@ -214,6 +225,14 @@ private fun FolderBar(panes: PanesViewModel, model: BrowserViewModel) {
         },
         tools = {
             if (path != null) {
+                ToolButton(
+                    R.drawable.ic_search, if (model.searching) R.string.search_close else R.string.search,
+                    tint = if (model.searching) MaterialTheme.colorScheme.primary else null,
+                ) { if (model.searching) model.closeSearch() else model.openSearch() }
+                ToolButton(
+                    R.drawable.ic_slideshow, R.string.slideshow, model.contents?.media?.isNotEmpty() == true,
+                    onClick = model::startSlideshow,
+                )
                 FavoriteButton(model, path)
                 FilterButton(model)
             }
@@ -237,10 +256,11 @@ private fun FolderBar(panes: PanesViewModel, model: BrowserViewModel) {
         corner = {
             if (panes.split) {
                 ToolButton(R.drawable.ic_close, R.string.split_close, !model.busy) { panes.closePane(model) }
-            } else {
+            } else if (!model.compact) {
                 ToolButton(R.drawable.ic_split, R.string.split_open, onClick = panes::openSecond)
             }
         },
+        wideFrom = 780.dp,
     )
 }
 
@@ -263,6 +283,8 @@ private fun SelectionBar(model: BrowserViewModel) {
                 // Enkel ingevuld als de hele selectie evenveel sterren heeft.
                 RatingStars(media.filter { it.canRate }.map { it.rating ?: 0 }.distinct().singleOrNull() ?: 0, model::rateSelection)
             }
+            ToolButton(R.drawable.ic_share, R.string.share, count > 0) { model.startSharing(media) }
+            ToolButton(R.drawable.ic_delete, R.string.delete, count > 0 && !model.busy) { model.moveToTrash(media) }
             TextButton(model::toggleSelectAll) {
                 Text(stringResource(if (count == model.contents?.media?.size) R.string.select_none else R.string.select_all))
             }
@@ -270,6 +292,7 @@ private fun SelectionBar(model: BrowserViewModel) {
         corner = {
             Button(model::startRename, enabled = count > 0 && !model.busy) { Text(stringResource(R.string.rename)) }
         },
+        wideFrom = 780.dp,
     )
 }
 

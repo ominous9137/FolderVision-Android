@@ -7,11 +7,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -20,6 +22,13 @@ val thumbnailSizes = listOf(120, 160, 200, 260, 340, 440)
 
 /** Wat er na het geven van sterren te melden valt. */
 data class RatingNotice(val unsupported: Int = 0, val failed: Int = 0, val noAccess: Boolean = false)
+
+/** Iets wat niet lukte, om onderaan te melden. */
+sealed interface Notice {
+    data object TrashFailed : Notice
+    data object ShareFailed : Notice
+    data class NotShared(val count: Int) : Notice
+}
 
 data class RenamedFile(val uri: Uri?, val from: String, val to: String)
 
@@ -100,6 +109,49 @@ class BrowserViewModel(
     var selection by mutableStateOf<Set<String>?>(null)
         private set
 
+    /** In een smal venster zie je de mappen of de foto's, niet allebei. */
+    var compact by mutableStateOf(false)
+        private set
+    private var foldersOpen by mutableStateOf(true)
+
+    /** Of de mappenlijst over open foto's kwam, zodat terug er weer naartoe gaat. */
+    private var foldersOver by mutableStateOf(false)
+    private var pickedIndex by mutableIntStateOf(-1)
+    val foldersOnly get() = compact && foldersOpen && !fullscreen
+
+    /** Of de zoekbalk open staat. */
+    var searching by mutableStateOf(false)
+        private set
+
+    /** Zoeken gebeurt ook in de submappen; na het zoeken staat dat weer zoals voordien. */
+    private var subfoldersForSearch = false
+
+    var slideshow by mutableStateOf<Slideshow?>(null)
+        private set
+    var showInfo by mutableStateOf(settings.showInfo)
+        private set
+
+    /** De bestanden die je wilt delen, zolang het deelvenster open staat. */
+    var sharing by mutableStateOf<List<MediaItem>?>(null)
+        private set
+
+    /** Hoeveel kopieën er al klaar zijn, of null als er niets bezig is. */
+    var shareProgress by mutableStateOf<Int?>(null)
+        private set
+    private var shareJob: Job? = null
+    var notice by mutableStateOf<Notice?>(null)
+        private set
+
+    /** Wat je net weggooide, zolang je het meteen kunt terugzetten. */
+    var lastTrashed by mutableStateOf<List<Uri>>(emptyList())
+        private set
+
+    /** De inhoud van de prullenbak, of null als die niet open staat. */
+    var trash by mutableStateOf<List<TrashedItem>?>(null)
+        private set
+    var trashSelection by mutableStateOf<Set<Uri>>(emptySet())
+        private set
+
     /** Het open hernoemvenster. */
     var renaming by mutableStateOf<RenameSession?>(null)
         private set
@@ -141,12 +193,14 @@ class BrowserViewModel(
         }
     }
 
-    fun select(path: String) {
+    fun select(path: String) = go(path)
+
+    private fun go(path: String, search: MediaFilter? = null) {
         if (historyIndex < 0 || history[historyIndex] != path) {
             history = history.take(historyIndex + 1) + path
             historyIndex = history.lastIndex
         }
-        show(path)
+        show(path, search)
     }
 
     fun goBack() {
@@ -157,11 +211,31 @@ class BrowserViewModel(
         if (canGoForward) show(history[++historyIndex])
     }
 
-    private fun show(path: String) {
+    /** Een keuze in de mappenlijst. In een smal venster komen de foto's dan in beeld. */
+    fun pick(path: String, asRoot: Boolean = false) {
+        if (asRoot) useAsRoot(path) else select(path)
+        leaveFolders()
+    }
+
+    private fun leaveFolders() {
+        foldersOpen = false
+        foldersOver = false
+        pickedIndex = historyIndex
+    }
+
+    private fun show(path: String, search: MediaFilter? = null) {
         root?.let { if (!isInside(path, it)) clearRoot() }
+        slideshow = null
         openFile = null
         fullscreen = false
         renaming = null
+        trash = null
+        if (search == null) {
+            endSearch()
+        } else {
+            filter = search
+            startSearch()
+        }
         if (path != selected) {
             selection = null
             contents = null
@@ -218,7 +292,8 @@ class BrowserViewModel(
     /** De sterren staan in de foto's zelf. Ze komen er op het scherm geleidelijk bij. */
     private fun readRatings() {
         ratingsJob?.cancel()
-        val unread = all.filter { it.rating == null }.map { it.path }
+        // Wat toch niet getoond wordt, hoeft niet gelezen te worden.
+        val unread = all.filter { it.rating == null && filter.matchesUnrated(it) }.map { it.path }
         readingRatings = unread.isNotEmpty()
         if (unread.isEmpty()) return
         ratingsJob = scope.launch {
@@ -254,7 +329,9 @@ class BrowserViewModel(
 
     private fun applyFilter() {
         val current = contents ?: return
-        val visible = all.filter { filter.matches(it) || it.path == openFile }
+        val matching = all.filter { filter.matches(it) || it.path == openFile }
+        // Bij 'Op deze dag' staat het recentste jaar eerst.
+        val visible = if (filter.date is DateFilter.SameDay) matching.sortedByDescending { it.details?.date ?: 0 } else matching
         contents = current.copy(media = visible)
         selection = selection?.let { chosen -> visible.map { it.path }.filter { it in chosen }.toSet() }
     }
@@ -262,10 +339,61 @@ class BrowserViewModel(
     fun changeFilter(value: MediaFilter) {
         filter = value
         applyFilter()
+        readRatings()
+    }
+
+    /** Opent de zoekbalk, en zoekt meteen ook in de submappen. */
+    fun openSearch() {
+        if (searching) return
+        val wasDeep = includeSubfolders
+        startSearch()
+        if (!wasDeep) reload()
+    }
+
+    private fun startSearch() {
+        searching = true
+        if (!includeSubfolders) {
+            includeSubfolders = true
+            subfoldersForSearch = true
+        }
+    }
+
+    private fun endSearch(): Boolean {
+        if (!searching) return false
+        searching = false
+        filter = filter.copy(query = "", date = null)
+        val reload = subfoldersForSearch
+        if (reload) includeSubfolders = false
+        subfoldersForSearch = false
+        return reload
+    }
+
+    fun closeSearch() {
+        val reload = endSearch()
+        applyFilter()
+        if (reload) reload() else readRatings()
+    }
+
+    /** De bovenste map waarin je nu kunt kijken. */
+    private fun top() = treeRoots().map { it.path }.let { roots -> roots.firstOrNull { isInside(selected.orEmpty(), it) } ?: roots.firstOrNull() }
+
+    fun showOnThisDay() {
+        val top = top() ?: return
+        go(top, MediaFilter(date = DateFilter.onThisDay()))
+        leaveFolders()
+    }
+
+    /** Of er buiten deze map nog plaats is om te zoeken. */
+    val canSearchEverywhere get() = searching && volumeFolders.any { it.path != selected && isInside(selected.orEmpty(), it.path) }
+
+    fun searchEverywhere() {
+        val volume = volumeFolders.map { it.path }.firstOrNull { isInside(selected.orEmpty(), it) } ?: return
+        go(volume, filter)
     }
 
     fun toggleSubfolders() {
         includeSubfolders = !includeSubfolders
+        subfoldersForSearch = false
         selected?.let { scope.launch { load(it) } }
     }
 
@@ -334,6 +462,7 @@ class BrowserViewModel(
         scope.launch {
             rootFolder = withContext(io) { FolderReader.folder(path) }
             select(path)
+            if (!foldersOpen) pickedIndex = historyIndex
         }
     }
 
@@ -362,11 +491,13 @@ class BrowserViewModel(
     }
 
     fun openFile(path: String) {
+        foldersOpen = false
         openFile = path
         lastViewed = path
     }
 
     fun closeFile() {
+        slideshow = null
         openFile = null
         fullscreen = false
         if (sortOrder.column == DetailColumn.Rating) all = sortMedia(all, sortOrder)
@@ -378,7 +509,209 @@ class BrowserViewModel(
     }
 
     fun toggleSidebar() {
-        sidebarVisible = !sidebarVisible
+        if (compact) {
+            foldersOpen = !foldersOpen
+            foldersOver = foldersOpen
+        } else {
+            sidebarVisible = !sidebarVisible
+        }
+    }
+
+    fun layOut(compact: Boolean) {
+        this.compact = compact
+    }
+
+    fun toggleInfo() {
+        showInfo = !showInfo
+        settings.showInfo = showInfo
+    }
+
+    /** Begint bij de open foto, en anders vooraan. */
+    fun startSlideshow() {
+        val media = contents?.media.orEmpty()
+        if (media.isEmpty()) return
+        slideshow = Slideshow(media, media.indexOfFirst { it.path == openFile }, openFile != null, settings)
+        fullscreen = true
+    }
+
+    fun stopSlideshow() {
+        val show = slideshow ?: return
+        slideshow = null
+        fullscreen = false
+        val current = show.current.path
+        if (show.fromViewer && contents?.media?.any { it.path == current } == true) openFile = current
+        lastViewed = current
+        // De miniaturen schuiven naar de laatst getoonde foto.
+        applyFilter()
+    }
+
+    fun startSharing(items: List<MediaItem>) {
+        if (items.isNotEmpty()) sharing = items
+    }
+
+    fun cancelSharing() {
+        shareJob?.cancel()
+        shareJob = null
+        shareProgress = null
+        sharing = null
+    }
+
+    /** Deelt de bestanden zelf, of kopieën waar deze gegevens uit gewist zijn. */
+    fun share(remove: Set<Personal>) {
+        val items = sharing ?: return
+        if (shareProgress != null) return
+        settings.shareRemoves = remove
+        shareProgress = 0
+        shareJob = scope.launch {
+            // Anders zou de plaats die je wilt houden toch wegvallen.
+            if (remove.isNotEmpty() && Personal.Location !in remove) panes.requestLocation()
+            val uris = if (remove.isEmpty()) {
+                items.mapNotNull { it.details?.uri }
+            } else {
+                items.mapIndexedNotNull { index, item ->
+                    val uri = try {
+                        runInterruptible(io) { panes.copies.create(item, remove, index + 1) }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    } catch (_: OutOfMemoryError) {
+                        null
+                    }
+                    shareProgress = index + 1
+                    uri
+                }
+            }
+            sharing = null
+            shareProgress = null
+            val type = when {
+                items.all { it.isVideo } -> "video/*"
+                items.none { it.isVideo } -> "image/*"
+                else -> "*/*"
+            }
+            if (uris.isEmpty() || !panes.openShare(uris, type)) notice = Notice.ShareFailed
+            else if (uris.size < items.size) notice = Notice.NotShared(items.size - uris.size)
+        }
+    }
+
+    fun dismissNotice() {
+        notice = null
+    }
+
+    /** Naar de prullenbak van Android. */
+    fun moveToTrash(items: List<MediaItem>) {
+        val uris = items.mapNotNull { it.details?.uri }
+        if (busy) return
+        if (uris.isEmpty()) {
+            notice = Notice.TrashFailed
+            return
+        }
+        change {
+            val done = panes.requestTrash(uris, true)
+            if (done.isEmpty()) return@change
+            // Na een open foto komt de volgende in beeld.
+            val media = contents?.media.orEmpty()
+            val index = media.indexOfFirst { it.path == openFile }
+            if (index >= 0 && media[index].details?.uri in done) {
+                val next = media.drop(index + 1).firstOrNull { it.details?.uri !in done }
+                    ?: media.take(index).lastOrNull { it.details?.uri !in done }
+                if (next == null) closeFile() else openFile(next.path)
+            }
+            panes.removed(done.toSet())
+            selection = null
+            lastTrashed = done
+        }
+    }
+
+    fun undoTrash() {
+        val uris = lastTrashed
+        if (busy || uris.isEmpty()) return
+        change {
+            lastTrashed = uris - panes.requestTrash(uris, false).toSet()
+            panes.reload()
+        }
+    }
+
+    fun dismissTrashed() {
+        lastTrashed = emptyList()
+    }
+
+    /** Haalt weg wat niet meer in de map staat, zonder ze opnieuw te lezen. */
+    fun removed(uris: Set<Uri>) {
+        if (all.none { it.details?.uri in uris }) return
+        all = all.filter { it.details?.uri !in uris }
+        if (openFile != null && all.none { it.path == openFile }) closeFile() else applyFilter()
+        if (renaming?.media?.any { it.details?.uri in uris } == true) renaming = null
+    }
+
+    fun openTrash() {
+        slideshow = null
+        openFile = null
+        selection = null
+        renaming = null
+        lastTrashed = emptyList()
+        trashSelection = emptySet()
+        trash = emptyList()
+        leaveFolders()
+        loadTrash()
+    }
+
+    fun closeTrash() {
+        trash = null
+        reload()
+    }
+
+    private fun loadTrash() {
+        scope.launch {
+            val found = withContext(io) { panes.trash.items() }
+            if (trash != null) trash = found
+        }
+    }
+
+    fun toggleTrashed(uri: Uri) {
+        trashSelection = if (uri in trashSelection) trashSelection - uri else trashSelection + uri
+    }
+
+    fun toggleAllTrashed() {
+        val everything = trash.orEmpty().map { it.uri }.toSet()
+        trashSelection = if (trashSelection == everything) emptySet() else everything
+    }
+
+    val asksBeforeDelete get() = panes.asksBeforeDelete()
+
+    fun restoreTrashed() = changeTrash { panes.requestTrash(it, false) }
+
+    fun deleteTrashed() = changeTrash { panes.requestDelete(it) }
+
+    private fun changeTrash(request: suspend (List<Uri>) -> List<Uri>) {
+        val uris = trash.orEmpty().map { it.uri }.filter { it in trashSelection }
+        if (busy || uris.isEmpty()) return
+        change {
+            val done = request(uris).toSet()
+            trashSelection -= done
+            loadTrash()
+            if (done.isNotEmpty()) panes.reload()
+        }
+    }
+
+    private fun change(action: suspend () -> Unit) {
+        busy = true
+        scope.launch {
+            try {
+                changes.withLock { action() }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val mayReadLocation get() = panes.mayReadLocation()
+
+    fun allowLocation(onAnswer: () -> Unit) {
+        scope.launch {
+            changes.withLock { panes.requestLocation() }
+            onAnswer()
+        }
     }
 
     fun resizeSidebar(width: Float) {
@@ -512,14 +845,25 @@ class BrowserViewModel(
         selected?.let { scope.launch { load(it) } }
     }
 
-    val handlesBack get() = renaming != null || selection != null || openFile != null || canGoBack
+    private val leavesFolders get() = foldersOnly && foldersOver
+    private val returnsToFolders get() = compact && !foldersOpen
+
+    val handlesBack
+        get() = if (foldersOnly) leavesFolders else renaming != null || selection != null || slideshow != null || openFile != null ||
+            searching || trash != null || canGoBack || returnsToFolders
 
     /** Terug: eerst wat er open staat, dan pas de vorige map. */
     fun back() = when {
+        foldersOnly -> toggleSidebar()
+        slideshow != null -> stopSlideshow()
+        trash != null -> closeTrash()
         renaming != null -> cancelRename()
         selection != null -> stopSelection()
         fullscreen -> toggleFullscreen()
         openFile != null -> closeFile()
+        searching -> closeSearch()
+        // In een smal venster kom je na de map die je koos weer bij de mappenlijst.
+        returnsToFolders && (historyIndex <= pickedIndex || !canGoBack) -> foldersOpen = true
         else -> goBack()
     }
 
@@ -528,6 +872,16 @@ class BrowserViewModel(
         refreshJob?.cancel()
         ratingsJob?.cancel()
         loadId++
+    }
+
+    /** De dagen waarop er iets gemaakt is, om uit te kiezen. */
+    val days get() = all.mapNotNullTo(HashSet()) { it.day }
+
+    /** De map van een bestand, leesbaar en zonder het begin dat voor elk bestand gelijk is. */
+    fun displayFolder(path: String): String {
+        val folder = path.substringBeforeLast('/')
+        val volume = volumeFolders.firstOrNull { isInside(folder, it.path) } ?: return folder
+        return volume.name + folder.removePrefix(volume.path)
     }
 
     /** Naam voor in het pad bovenaan: een opslagplaats heeft een eigen naam. */
