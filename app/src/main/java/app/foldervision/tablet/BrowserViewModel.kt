@@ -57,6 +57,7 @@ class BrowserViewModel(
 
     /** Alles in de map, ook wat de filter verbergt. */
     private var all by mutableStateOf<List<MediaItem>>(emptyList())
+    private var allOthers by mutableStateOf<List<MediaItem>>(emptyList())
     private val knownRatings get() = panes.knownRatings
     private val pendingRatings get() = panes.pendingRatings
     private val changes get() = panes.changes
@@ -95,6 +96,10 @@ class BrowserViewModel(
     var sortOrder by mutableStateOf(settings.sortOrder)
         private set
 
+    var showOthers by mutableStateOf(settings.showOthers)
+        private set
+    val seesAllFiles get() = panes.seesAllFiles()
+
     var filter by mutableStateOf(MediaFilter())
         private set
     var includeSubfolders by mutableStateOf(false)
@@ -105,7 +110,11 @@ class BrowserViewModel(
         private set
     var ratingNotice by mutableStateOf<RatingNotice?>(null)
         private set
-    val hiddenCount get() = all.size - (contents?.media?.size ?: 0)
+    private val hiddenOthers get() = allOthers.size - (contents?.others?.size ?: 0)
+    val hiddenCount get() = all.size - (contents?.media?.size ?: 0) + hiddenOthers
+
+    /** Andere bestanden die je zelf verborg, in een map zonder foto's of video's. */
+    val onlyOthersHidden get() = if (showOthers || all.isNotEmpty()) 0 else hiddenOthers
 
     /** De aangevinkte bestanden, of null als je niets aan het selecteren bent. */
     var selection by mutableStateOf<Set<String>?>(null)
@@ -247,6 +256,7 @@ class BrowserViewModel(
             selection = null
             contents = null
             all = emptyList()
+            allOthers = emptyList()
             lastViewed = null
         }
         selected = path
@@ -263,17 +273,19 @@ class BrowserViewModel(
         val deep = includeSubfolders
         loading = true
         val order = sortOrder
-        val (folders, media) = withContext(io) {
+        val (folders, media, files) = withContext(io) {
             val details = panes.mediaIndex.details(path, deep)
-            val files = if (deep) FolderReader.mediaWithSubfolders(path) { loadId == id } else FolderReader.media(path)
-            val complete = files.map { it.copy(details = details[it.path.lowercase()]?.let { found -> withDate(it.path, found) }, rating = knownRating(it)) }
-            (if (deep) emptyList() else FolderReader.children(path)) to sortMedia(complete, order)
+            val files = FolderReader.files(path, deep) { loadId == id }
+            val complete = files.media.map { it.copy(details = details[it.path.lowercase()]?.let { found -> withDate(it.path, found) }, rating = knownRating(it)) }
+            Triple(if (deep) emptyList() else FolderReader.children(path), sortMedia(complete, order), files)
         }
         if (loadId != id) return
         loading = false
         if (selected != path) return
         all = if (sortOrder == order) media else sortMedia(media, sortOrder)
-        contents = FolderContents(folders, emptyList())
+        allOthers = sortMedia(files.others, sortOrder)
+        val unseen = if (!seesAllFiles) Unseen.NoAccess else if (files.blocked) Unseen.Blocked else Unseen.Nothing
+        contents = FolderContents(folders, emptyList(), unseen = unseen, dotNames = files.dotNames)
         applyFilter()
         if (openFile != null && all.none { it.path == openFile }) closeFile()
         // Bestanden die intussen in het andere venster een andere naam kregen, kun je hier niet meer hernoemen.
@@ -381,7 +393,9 @@ class BrowserViewModel(
         val matching = all.filter { filter.matches(it) || it.path == openFile }
         // Bij 'Op deze dag' staat het recentste jaar eerst.
         val visible = if (filter.date is DateFilter.SameDay) matching.sortedByDescending { it.details?.date ?: 0 } else matching
-        contents = current.copy(media = visible)
+        // Sterren en 'Op deze dag' gaan enkel over foto's en video's.
+        val withOthers = showOthers && !filter.active && filter.date !is DateFilter.SameDay
+        contents = current.copy(media = visible, others = if (withOthers) allOthers.filter(filter::matchesUnrated) else emptyList())
         selection = selection?.let { chosen -> visible.map { it.path }.filter { it in chosen }.toSet() }
     }
 
@@ -783,6 +797,13 @@ class BrowserViewModel(
         settings.listView = listView
     }
 
+    /** Zonder toegang valt er nog niets te tonen; dan vragen we die eerst. */
+    fun toggleOthers() {
+        showOthers = !seesAllFiles || !showOthers
+        settings.showOthers = showOthers
+        if (seesAllFiles) applyFilter() else panes.requestAllFiles()
+    }
+
     fun toggleColumn(column: DetailColumn) {
         if (column == DetailColumn.Name) return
         columns = if (column in columns) columns - column else columns + column
@@ -794,6 +815,7 @@ class BrowserViewModel(
         sortOrder = SortOrder(column, sortOrder.column == column && !sortOrder.descending)
         settings.sortOrder = sortOrder
         all = sortMedia(all, sortOrder)
+        allOthers = sortMedia(allOthers, sortOrder)
         applyFilter()
     }
 

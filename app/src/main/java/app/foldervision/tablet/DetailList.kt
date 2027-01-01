@@ -102,23 +102,34 @@ fun DetailList(model: BrowserViewModel, contents: FolderContents, modifier: Modi
                             onClick = { model.tap(item.path) },
                         ) {
                             Thumbnail(item, checked)
-                            columns.forEach { column ->
-                                if (column == DetailColumn.Name) {
-                                    Column(Modifier.width(nameWidth)) {
-                                        Cell(item.name, nameWidth, main = true, highlighted = item.path == model.lastViewed)
-                                        if (item.folder.isNotEmpty()) SubfolderName(item.folder, Modifier.padding(horizontal = 8.dp))
-                                    }
-                                } else if (column == DetailColumn.Rating) {
-                                    Box(Modifier.width(column.width.dp).padding(horizontal = 8.dp)) { SmallStars(item.rating ?: 0) }
-                                } else {
-                                    Cell(cellText(item, column), column.width.dp, numeric = column.numeric)
-                                }
+                            Cells(item, columns, nameWidth, highlighted = item.path == model.lastViewed)
+                        }
+                    }
+                    itemsIndexed(contents.others, key = { _, it -> it.path }) { index, item ->
+                        ListRow(contents.folders.size + contents.media.size + index) {
+                            Box(Modifier.width(leadingWidth), Alignment.Center) {
+                                Icon(painterResource(R.drawable.ic_file), null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            Cells(item, columns, nameWidth)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun Cells(item: MediaItem, columns: List<DetailColumn>, nameWidth: Dp, highlighted: Boolean = false) = columns.forEach { column ->
+    if (column == DetailColumn.Name) {
+        Column(Modifier.width(nameWidth)) {
+            Cell(item.name, nameWidth, main = true, highlighted = highlighted)
+            if (item.folder.isNotEmpty()) SubfolderName(item.folder, Modifier.padding(horizontal = 8.dp))
+        }
+    } else if (column == DetailColumn.Rating) {
+        Box(Modifier.width(column.width.dp).padding(horizontal = 8.dp)) { SmallStars(item.rating ?: 0) }
+    } else {
+        Cell(cellText(item, column), column.width.dp, numeric = column.numeric)
     }
 }
 
@@ -188,7 +199,7 @@ private fun ListRow(
     index: Int,
     checked: Boolean? = null,
     onLongClick: (() -> Unit)? = null,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -199,7 +210,7 @@ private fun ListRow(
     }
     Row(
         Modifier.fillMaxWidth().height(52.dp).background(color)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .then(if (onClick == null) Modifier else Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick))
             .semantics { if (checked != null) selected = checked },
         verticalAlignment = Alignment.CenterVertically,
     ) { content() }

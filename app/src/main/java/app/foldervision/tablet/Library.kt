@@ -40,7 +40,35 @@ data class MediaFilter(
         name.matches(item) && (date == null || item.day?.let(date::matches) == true)
 }
 
-data class FolderContents(val folders: List<Folder>, val media: List<MediaItem>)
+/** Waarom er in een map meer kan staan dan wat we kunnen lezen. */
+enum class Unseen {
+    Nothing,
+
+    /** Zonder toegang tot alle bestanden zwijgt Android over alles wat geen foto of video is. */
+    NoAccess,
+
+    /** Een map die Android voor elke app gesloten houdt, zoals Android/data. */
+    Blocked,
+}
+
+/** Wat er rechtstreeks van de schijf gelezen is. */
+class FolderFiles(
+    val media: List<MediaItem>,
+    val others: List<MediaItem>,
+    /** Of er namen zijn die met een punt beginnen; die tonen we niet. */
+    val dotNames: Boolean,
+    /** Of een map niet gelezen kon worden. */
+    val blocked: Boolean,
+)
+
+data class FolderContents(
+    val folders: List<Folder>,
+    val media: List<MediaItem>,
+    /** Bestanden die geen foto of video zijn. Je ziet dat ze er zijn, maar selecteren of wijzigen kan niet. */
+    val others: List<MediaItem> = emptyList(),
+    val unseen: Unseen = Unseen.Nothing,
+    val dotNames: Boolean = false,
+)
 
 /** Een zichtbare regel in de mappenboom. */
 data class TreeRow(val folder: Folder, val depth: Int, val expanded: Boolean)
@@ -120,30 +148,45 @@ object FolderReader {
         .map { folder(it.path) }
         .sortedWith(compareBy(NaturalOrder) { it.name })
 
-    fun media(path: String): List<MediaItem> = File(path).listFiles().orEmpty().mapNotNull { mediaItem(it, "") }
-
-    /** Ook alles in de submappen. Stopt zodra [active] niet meer klopt, want dit kan even duren. */
-    fun mediaWithSubfolders(path: String, active: () -> Boolean = { true }): List<MediaItem> {
-        val result = mutableListOf<MediaItem>()
+    /**
+     * Alle bestanden in een map, met [subfolders] ook alles eronder. Stopt zodra [active] niet meer klopt,
+     * want dat kan even duren.
+     */
+    fun files(path: String, subfolders: Boolean = false, active: () -> Boolean = { true }): FolderFiles {
+        val media = mutableListOf<MediaItem>()
+        val others = mutableListOf<MediaItem>()
+        var dotNames = false
+        var blocked = false
         fun read(folder: File, relative: String) {
             if (!active()) return
-            folder.listFiles().orEmpty().forEach { file ->
-                val item = mediaItem(file, relative)
-                if (item != null) {
-                    result += item
-                } else if (!file.name.startsWith(".") && file.isDirectory) {
-                    read(file, if (relative.isEmpty()) file.name else "$relative/${file.name}")
+            val files = folder.listFiles()
+            if (files == null) {
+                blocked = true
+                return
+            }
+            files.forEach { file ->
+                val item = if (file.name.startsWith(".")) null else mediaItem(file, relative)
+                when {
+                    file.name.startsWith(".") -> dotNames = true
+                    item != null -> media += item
+                    !file.isDirectory -> others += otherFile(file, relative)
+                    subfolders -> read(file, if (relative.isEmpty()) file.name else "$relative/${file.name}")
                 }
             }
         }
         read(File(path), "")
-        return result
+        return FolderFiles(media, others, dotNames, blocked)
     }
 
-    private fun mediaItem(file: File, folder: String): MediaItem? = when {
-        file.name.startsWith(".") -> null
-        file.extension.lowercase() in imageExtensions -> MediaItem(file.path, file.name, isVideo = false, folder = folder)
-        file.extension.lowercase() in videoExtensions -> MediaItem(file.path, file.name, isVideo = true, folder = folder)
+    private fun mediaItem(file: File, folder: String): MediaItem? = when (file.extension.lowercase()) {
+        in imageExtensions -> MediaItem(file.path, file.name, isVideo = false, folder = folder)
+        in videoExtensions -> MediaItem(file.path, file.name, isVideo = true, folder = folder)
         else -> null
     }
+
+    /** Zonder uri, zodat de app er niets aan kan wijzigen. */
+    private fun otherFile(file: File, folder: String) = MediaItem(
+        file.path, file.name, isVideo = false, folder = folder, rating = 0,
+        details = MediaDetails(null, file.length(), file.lastModified(), 0, 0, 0, 0, null, TakenDates.NONE),
+    )
 }

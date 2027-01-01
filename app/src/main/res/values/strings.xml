@@ -202,4 +202,15 @@
     <string name="info_no_map">Er is geen kaart-app op dit toestel.</string>
     <string name="info_description">Beschrijving</string>
     <string name="info_maker">Maker</string>
+    <string name="show_others">Andere bestanden tonen</string>
+    <plurals name="others"><item quantity="one">%d ander bestand</item><item quantity="other">%d andere bestanden</item></plurals>
+    <plurals name="only_others"><item quantity="one">Geen foto\'s of video\'s in deze map, wel %d ander bestand</item><item quantity="other">Geen foto\'s of video\'s in deze map, wel %d andere bestanden</item></plurals>
+    <string name="others_unseen">andere bestanden niet zichtbaar</string>
+    <string name="others_possible">Er kunnen wel andere bestanden in staan, zoals pdf\'s of documenten. Android laat die nu niet zien aan FolderVision.</string>
+    <string name="partly_blocked">niet alles leesbaar</string>
+    <string name="folder_blocked">Android laat niet zien wat er in deze map staat</string>
+    <string name="only_dot_names">In deze map staan enkel verborgen bestanden of mappen</string>
+    <string name="no_files">Geen bestanden in deze map</string>
+    <string name="all_files_title">Ook andere bestanden tonen?</string>
+    <string name="all_files_text">Android laat FolderVision nu alleen foto\'s en video\'s zien. Wil je ook zien welke andere bestanden er in je mappen staan, zet dan in de instellingen de toegang tot alle bestanden aan.\n\nMet die toegang kan een app alle bestanden lezen en wijzigen. FolderVision toont enkel dat ze er zijn en verandert ze niet. De app heeft ook geen internet. Je kunt de toegang altijd weer uitzetten.</string>
 </resources>

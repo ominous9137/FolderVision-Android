@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Alleen foto's en video's. -->
+    <!-- Standaard alleen foto's en video's. -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
@@ -13,6 +13,11 @@
     <!-- Om sterren in een foto te bewaren zonder dat de plaats eruit verdwijnt, en als je dat zelf aanzet zonder telkens te bevestigen. -->
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
     <uses-permission android:name="android.permission.MANAGE_MEDIA" />
+
+    <!-- Staat uit tot je het zelf aanzet. Enkel om te tonen welke andere bestanden er in een map staan. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
 
     <!-- De app mag nooit online, ook niet als een bibliotheek dat vraagt. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />

@@ -31,13 +31,16 @@ class LibraryTest {
     }
 
     @Test
-    fun `reader keeps only visible folders, photos and videos`() {
+    fun `reader splits visible folders, media and other files`() {
         temp.newFolder("map", "sub")
         temp.newFolder("map", ".verborgen")
         listOf("b.MP4", "a.JPG", "notitie.txt", ".c.jpg").forEach { temp.newFile("map/$it") }
         val path = temp.root.resolve("map").path
         assertEquals(listOf("sub"), FolderReader.children(path).map { it.name })
-        assertEquals(listOf("a.JPG" to false, "b.MP4" to true), sortMedia(FolderReader.media(path), SortOrder()).map { it.name to it.isVideo })
+        assertEquals(listOf("a.JPG" to false, "b.MP4" to true), sortMedia(FolderReader.files(path).media, SortOrder()).map { it.name to it.isVideo })
+        assertEquals(listOf("notitie.txt"), FolderReader.files(path).others.map { it.name })
+        assertTrue(FolderReader.files(path).dotNames)
+        assertTrue(FolderReader.files("$path/weg").blocked)
         assertTrue(FolderReader.folder(path).hasChildren)
         assertFalse(FolderReader.folder("$path/sub").hasChildren)
     }
@@ -47,9 +50,9 @@ class LibraryTest {
         temp.newFolder("map", "sub", "diep")
         temp.newFolder("map", ".verborgen")
         listOf("b.jpg", "sub/a.jpg", "sub/diep/c.mp4", ".verborgen/d.jpg").forEach { temp.newFile("map/$it") }
-        val found = FolderReader.mediaWithSubfolders(temp.root.resolve("map").path)
+        val found = FolderReader.files(temp.root.resolve("map").path, subfolders = true).media
         assertEquals(listOf("" to "b.jpg", "sub" to "a.jpg", "sub/diep" to "c.mp4"), sortMedia(found, SortOrder()).map { it.folder to it.name })
-        assertTrue(FolderReader.mediaWithSubfolders(temp.root.path) { false }.isEmpty())
+        assertTrue(FolderReader.files(temp.root.path, subfolders = true) { false }.media.isEmpty())
     }
 
     @Test
