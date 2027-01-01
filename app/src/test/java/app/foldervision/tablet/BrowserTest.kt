@@ -88,6 +88,8 @@ class BrowserTest {
         openShare = { uris, type -> shared += uris.map { it.toString() } to type; true }
         requestWrite = { mayWrite }
         prepareRating = { true }
+        seesAllFiles = { allFiles }
+        requestAllFiles = { asked++ }
     }
 
     /** Bewaart echt in het bestand, zonder de mediabibliotheek van Android. */
@@ -102,6 +104,8 @@ class BrowserTest {
     }
 
     private var mayWrite = true
+    private var allFiles = false
+    private var asked = 0
     private val days = mutableMapOf<String, LocalDate>()
     private val shared = mutableListOf<Pair<List<String>, String>>()
     private val bin get() = File(temp.root, ".bin").apply { mkdirs() }
@@ -299,7 +303,7 @@ class BrowserTest {
         waitUntil { model.contents!!.media.map { it.name } == listOf("DJI_10.JPG") }
         compose.onNodeWithText("Submappen mee tonen").performClick()
         closeMenu()
-        compose.onNodeWithText("1 foto, 3 verborgen").assertIsDisplayed()
+        compose.onNodeWithText("1 foto, 3 verborgen, andere bestanden niet zichtbaar").assertIsDisplayed()
 
         compose.runOnUiThread { model.select(temp.root.path) }
         waitForText("DJI_10.JPG", "grid")
@@ -652,5 +656,55 @@ class BrowserTest {
         compose.onNodeWithTag("viewer").performTouchInput { swipeLeft() }
         waitForText("DJI_2.JPG", "info")
         waitForText("Geen locatie in dit bestand", "info")
+    }
+
+    @Test
+    fun `a folder never looks empty while other files may be in it`() {
+        openTrip()
+        compose.onNodeWithText("3 foto's, andere bestanden niet zichtbaar").assertIsDisplayed()
+        tap("Muziek", "tree")
+        waitForText("Geen foto's of video's in deze map", "content")
+        compose.onNodeWithText("Er kunnen wel andere bestanden in staan", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Andere bestanden tonen").performClick()
+        assertEquals(1, asked)
+
+        File(temp.root, "Muziek/lied.mp3").writeText("x")
+        allFiles = true
+        compose.runOnUiThread { panes.refresh() }
+        waitForText("lied.mp3", "grid")
+        compose.onNodeWithText("1 ander bestand").assertIsDisplayed()
+
+        compose.runOnUiThread { model.toggleOthers() }
+        compose.onNodeWithText("Geen foto's of video's in deze map, wel 1 ander bestand").assertIsDisplayed()
+        assertEquals(false, settings.showOthers)
+        compose.onNodeWithText("Andere bestanden tonen").performClick()
+        waitForText("lied.mp3", "grid")
+
+        tap("2025", "tree")
+        waitForText("Geen bestanden in deze map", "content")
+        File(temp.root, "Foto/2025/.nomedia").writeText("")
+        compose.runOnUiThread { panes.refresh() }
+        waitForText("In deze map staan enkel verborgen bestanden of mappen", "content")
+    }
+
+    @Test
+    fun `other files are shown but never selected, filtered by stars or trashed`() {
+        allFiles = true
+        File(trip, "route.pdf").writeText("pdf")
+        openTrip()
+        waitForText("route.pdf", "grid")
+        compose.onNodeWithText("3 foto's, 1 ander bestand").assertIsDisplayed()
+        compose.onNode(inside("route.pdf", "grid") and hasClickAction()).assertDoesNotExist()
+        compose.runOnUiThread { model.startSelection(); model.toggleSelectAll() }
+        assertEquals(3, model.selectedMedia().size)
+        compose.runOnUiThread { model.moveToTrash(model.selectedMedia()) }
+        waitUntil { model.contents?.media?.isEmpty() == true }
+        // De map is haar foto's kwijt, maar niet leeg.
+        compose.onNode(inside("route.pdf", "grid")).assertIsDisplayed()
+        compose.runOnUiThread { model.changeFilter(MediaFilter(MediaKind.Photos)) }
+        compose.onNodeWithText("Niets in deze map past bij de filter").assertIsDisplayed()
+        compose.runOnUiThread { model.changeFilter(MediaFilter()); model.toggleListView() }
+        waitForText("route.pdf", "list")
+        compose.onNode(inside("PDF", "list")).assertIsDisplayed()
     }
 }

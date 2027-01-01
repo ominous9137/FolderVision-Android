@@ -107,6 +107,11 @@ fun FilterButton(model: BrowserViewModel) {
                 onClick = model::toggleSubfolders,
             )
             DropdownMenuItem(
+                text = { Text(stringResource(R.string.show_others)) },
+                leadingIcon = { Checkbox(model.seesAllFiles && model.showOthers, onCheckedChange = null) },
+                onClick = model::toggleOthers,
+            )
+            DropdownMenuItem(
                 text = { Text(stringResource(R.string.filter_clear)) },
                 onClick = { model.changeFilter(filter.copy(kind = MediaKind.All, minimumRating = 0)) },
                 enabled = filter.active,

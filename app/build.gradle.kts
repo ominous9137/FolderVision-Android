@@ -21,8 +21,8 @@ android {
         targetSdk = 36
         // GitHub Actions geeft elke build een hoger nummer, zodat ze over de vorige heen installeert.
         val build = providers.gradleProperty("buildNumber").orNull?.toInt()
-        versionCode = 500 + (build ?: 0)
-        versionName = if (build == null) "0.5" else "0.5.$build"
+        versionCode = 600 + (build ?: 0)
+        versionName = if (build == null) "0.6" else "0.6.$build"
     }
 
     signingConfigs {

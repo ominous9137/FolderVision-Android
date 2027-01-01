@@ -17,6 +17,8 @@ import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.os.Process
 import android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+import android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION
+import android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION
 import android.provider.Settings.ACTION_REQUEST_MANAGE_MEDIA
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -126,6 +128,14 @@ class MainActivity : ComponentActivity() {
     private var manageAnswer: CompletableDeferred<Unit>? = null
     private val manageRequest = registerForActivityResult(StartActivityForResult()) { manageAnswer?.complete(Unit) }
 
+    private var allFilesQuestion by mutableStateOf(false)
+
+    /** Na het terugkeren leest onResume de mappen opnieuw. */
+    private fun openAllFilesSettings() {
+        runCatching { startActivity(Intent(ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.fromParts("package", packageName, null))) }
+            .recoverCatching { startActivity(Intent(ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+    }
+
     private fun mayReadLocation() = checkSelfPermission(ACCESS_MEDIA_LOCATION) == PERMISSION_GRANTED
 
     private suspend fun requestLocation(): Boolean {
@@ -162,6 +172,8 @@ class MainActivity : ComponentActivity() {
         viewModel.requestDelete = ::requestDelete
         viewModel.asksBeforeDelete = { !MediaStore.canManageMedia(this) }
         viewModel.openShare = ::openShare
+        viewModel.seesAllFiles = Environment::isExternalStorageManager
+        viewModel.requestAllFiles = { allFilesQuestion = true }
         viewModel.mayReadLocation = ::mayReadLocation
         viewModel.requestLocation = ::requestLocation
         setContent {
@@ -170,6 +182,12 @@ class MainActivity : ComponentActivity() {
                     if (access == Access.Full) {
                         BrowserScreen(viewModel)
                         manageQuestion?.let { ManageMediaDialog(it::complete) }
+                        if (allFilesQuestion) {
+                            AllFilesDialog { open ->
+                                allFilesQuestion = false
+                                if (open) openAllFilesSettings()
+                            }
+                        }
                     } else {
                         PermissionScreen(
                             partial = access == Access.Partial,
@@ -216,6 +234,15 @@ private fun ManageMediaDialog(answer: (Boolean) -> Unit) = AlertDialog(
     text = { Text(stringResource(R.string.manage_media_text)) },
     confirmButton = { TextButton({ answer(true) }) { Text(stringResource(R.string.permission_settings)) } },
     dismissButton = { TextButton({ answer(false) }) { Text(stringResource(R.string.manage_media_no)) } },
+)
+
+@Composable
+private fun AllFilesDialog(answer: (Boolean) -> Unit) = AlertDialog(
+    onDismissRequest = { answer(false) },
+    title = { Text(stringResource(R.string.all_files_title)) },
+    text = { Text(stringResource(R.string.all_files_text)) },
+    confirmButton = { TextButton({ answer(true) }) { Text(stringResource(R.string.permission_settings)) } },
+    dismissButton = { TextButton({ answer(false) }) { Text(stringResource(R.string.cancel)) } },
 )
 
 private fun findVolumes(context: Context): List<Volume> =

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -59,8 +60,8 @@ fun FolderGrid(panes: PanesViewModel, model: BrowserViewModel, gridState: LazyGr
         if (model.searching && model.selection == null) SearchBar(model)
         if ((model.loading && model.includeSubfolders) || model.readingDates) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (contents == null) return@Column
-        if (contents.folders.isEmpty() && contents.media.isEmpty()) {
-            Empty(model)
+        if (contents.folders.isEmpty() && contents.media.isEmpty() && contents.others.isEmpty()) {
+            Empty(model, contents)
             return@Column
         }
         if (model.listView) {
@@ -108,6 +109,18 @@ fun FolderGrid(panes: PanesViewModel, model: BrowserViewModel, gridState: LazyGr
                     RatingBadge(item.rating ?: 0, Modifier.align(Alignment.BottomStart).padding(6.dp))
                 }
             }
+            items(contents.others, key = { it.path }, contentType = { "other" }) { item ->
+                Tile(item.name, folder = item.folder) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            painterResource(R.drawable.ic_file), null,
+                            Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        val kind = File(item.name).extension.uppercase()
+                        if (kind.length in 1..8) Text(kind, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
         }
     }
 }
@@ -119,7 +132,7 @@ private fun Tile(
     highlighted: Boolean = false,
     checked: Boolean? = null,
     onLongClick: (() -> Unit)? = null,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -127,7 +140,7 @@ private fun Tile(
         Modifier
             .clip(RoundedCornerShape(8.dp))
             .background(if (checked == true) colors.secondaryContainer else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .then(if (onClick == null) Modifier else Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick))
             .semantics { if (checked != null) selected = checked },
     ) {
         Box(
@@ -162,22 +175,41 @@ fun SubfolderName(folder: String, modifier: Modifier, align: TextAlign = TextAli
 )
 
 @Composable
-private fun Empty(model: BrowserViewModel) = Column(
-    Modifier.fillMaxSize(),
+private fun Empty(model: BrowserViewModel, contents: FolderContents) = Column(
+    Modifier.fillMaxSize().padding(24.dp),
     Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
     Alignment.CenterHorizontally,
 ) {
     val hidden = model.hiddenCount > 0
     val search = model.searching && model.filter.searching
     val text = when {
+        model.onlyOthersHidden > 0 && !search -> null
         search && (model.loading || model.readingDates) -> R.string.searching
         model.filter.date is DateFilter.SameDay -> R.string.on_this_day_nothing
         search -> R.string.search_nothing
         hidden && model.filter.minimumRating > 0 && model.readingRatings -> R.string.reading_ratings
         hidden -> R.string.empty_filter
-        else -> R.string.empty_folder
+        contents.unseen == Unseen.NoAccess -> R.string.empty_folder
+        contents.unseen == Unseen.Blocked -> R.string.folder_blocked
+        contents.dotNames -> R.string.only_dot_names
+        else -> R.string.no_files
     }
-    Text(stringResource(text), color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(
+        text?.let { stringResource(it) } ?: pluralStringResource(R.plurals.only_others, model.onlyOthersHidden, model.onlyOthersHidden),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+    )
+    // Een map lijkt nooit leeg als we dat niet zeker weten.
+    val unsure = contents.unseen == Unseen.NoAccess && model.filter.date !is DateFilter.SameDay && !model.loading
+    if (unsure) {
+        Text(
+            stringResource(R.string.others_possible),
+            Modifier.widthIn(max = 420.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+    }
+    if (unsure || text == null) TextButton(model::toggleOthers) { Text(stringResource(R.string.show_others)) }
     if (search && !model.loading && !model.readingDates && model.canSearchEverywhere) {
         TextButton(model::searchEverywhere) { Text(stringResource(R.string.search_everywhere)) }
     }
@@ -335,10 +367,17 @@ private fun Counts(model: BrowserViewModel) {
     val contents = model.contents
     val videos = contents?.media?.count { it.isVideo } ?: 0
     val photos = (contents?.media?.size ?: 0) - videos
+    val others = contents?.others?.size ?: 0
     val text = listOfNotNull(
         if (photos > 0) pluralStringResource(R.plurals.photos, photos, photos) else null,
         if (videos > 0) pluralStringResource(R.plurals.videos, videos, videos) else null,
+        if (others > 0) pluralStringResource(R.plurals.others, others, others) else null,
         if (model.hiddenCount > 0) stringResource(R.string.filter_hidden, model.hiddenCount) else null,
+        when (contents?.unseen) {
+            Unseen.NoAccess -> stringResource(R.string.others_unseen)
+            Unseen.Blocked -> stringResource(R.string.partly_blocked)
+            else -> null
+        },
     ).joinToString(", ")
     if (text.isEmpty()) return
     Text(

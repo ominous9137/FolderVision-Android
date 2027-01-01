@@ -14,7 +14,8 @@ Foto's en video's bekijken per map. Op een tablet blijven links je favorieten en
 - Informatie bij een foto of video: datum, camera, instellingen en locatie.
 - Bestanden in één keer hernoemen, met onderdelen zoals in Adobe Bridge, een voorbeeld, presets en ongedaan maken.
 - Video's afspelen en spoelen, ook in MP4-bestanden zonder inhoudstafel, zoals sommige camera's ze maken.
-- Geen internettoegang, geen tracking. De app leest foto's en video's; voor elke wijziging vraagt Android eerst toestemming. Wil je niet telkens bevestigen, zet dan in Android bij Apps > Speciale app-toegang het beheer van media aan voor FolderVision.
+- Andere bestanden, zoals pdf's, documenten en muziek, tonen in de map waar ze staan, als je dat aanzet. Openen of wijzigen kan niet. Daarvoor is in Android de toegang tot alle bestanden nodig, en die staat standaard uit. Zonder die toegang zegt de app bij elke map dat andere bestanden niet zichtbaar zijn.
+- Geen internettoegang, geen tracking. De app leest standaard alleen foto's en video's; voor elke wijziging vraagt Android eerst toestemming. Wil je niet telkens bevestigen, zet dan in Android bij Apps > Speciale app-toegang het beheer van media aan voor FolderVision.
 - Android 12 of nieuwer.
 - Eigen code (Kotlin, Jetpack Compose), licentie GPL-3.0. Bibliotheken: AndroidX, Media3, Coil, Telephoto en kotlinx.serialization (Apache 2.0).
 

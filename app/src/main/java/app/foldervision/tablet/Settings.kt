@@ -75,6 +75,11 @@ class Settings private constructor(private val prefs: SharedPreferences, private
         get() = prefs.getBoolean(pane + "listView", false)
         set(value) = prefs.edit { putBoolean(pane + "listView", value) }
 
+    /** Of ook bestanden die geen foto of video zijn getoond worden, als Android ze laat zien. */
+    var showOthers: Boolean
+        get() = prefs.getBoolean(pane + "showOthers", true)
+        set(value) = prefs.edit { putBoolean(pane + "showOthers", value) }
+
     var columns: Set<DetailColumn>
         get() = prefs.getStringSet(pane + "columns", null)
             ?.let { names -> DetailColumn.entries.filter { it.name in names }.toSet() + DetailColumn.Name }
@@ -143,7 +148,7 @@ class Settings private constructor(private val prefs: SharedPreferences, private
         val paneKeys = listOf(
             "root", "selected", "sidebarWidth", "splitSidebarWidth", "thumbnailSize", "listView",
             "columns", "ratingColumnKnown", "sortColumn", "sortDescending",
-            "showInfo",
+            "showInfo", "showOthers",
         )
     }
 }

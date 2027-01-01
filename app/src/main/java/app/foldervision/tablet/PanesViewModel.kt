@@ -82,6 +82,12 @@ class PanesViewModel(
     var mayReadLocation: () -> Boolean = { true }
     var requestLocation: suspend () -> Boolean = { true }
 
+    /** Of Android ook bestanden laat zien die geen foto of video zijn. */
+    var seesAllFiles: () -> Boolean = { false }
+
+    /** Legt uit waarvoor die toegang dient, en opent de instellingen als je dat wilt. */
+    var requestAllFiles: () -> Unit = {}
+
     private fun newPane(settings: Settings) = BrowserViewModel(this, settings, viewModelScope, io)
 
     fun activate(pane: BrowserViewModel) {
